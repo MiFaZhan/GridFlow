@@ -17,13 +17,16 @@ const createUserSchema = z.object({
   username: usernameRule.optional().or(z.literal('')),
   realName: z.string().trim().min(1, '请输入成员姓名').max(64),
   password: z.string().min(6, '密码至少 6 位').optional(),
-  role: z.enum(['ADMIN', 'MEMBER']).default('MEMBER')
+  role: z.enum(['ADMIN', 'MEMBER']).default('MEMBER'),
+  /** AGENT = 给 Agent 用的 API 主体，只能凭 Token 访问 */
+  kind: z.enum(['HUMAN', 'AGENT']).default('HUMAN')
 })
 
 const updateUserSchema = z.object({
   username: usernameRule.optional(),
   realName: z.string().trim().min(1).max(64).optional(),
   role: z.enum(['ADMIN', 'MEMBER']).optional(),
+  kind: z.enum(['HUMAN', 'AGENT']).optional(),
   isActive: z.boolean().optional()
 })
 
@@ -68,6 +71,7 @@ export async function userRoutes(app: FastifyInstance) {
         username,
         realName: parsed.data.realName,
         role: parsed.data.role,
+        kind: parsed.data.kind,
         passwordHash
       }
     })

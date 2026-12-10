@@ -41,6 +41,7 @@ export function formatUser(u: {
   username: string
   realName: string
   role: string
+  kind?: string
   isActive: boolean
   createdAt: Date
   yunxiaoBinding?: {
@@ -60,6 +61,7 @@ export function formatUser(u: {
     username: u.username,
     realName: u.realName,
     role: u.role,
+    kind: u.kind === 'AGENT' ? 'AGENT' : 'HUMAN',
     isActive: u.isActive,
     createdAt: u.createdAt.toISOString(),
     yunxiaoBinding: formatYunxiaoBinding(u.yunxiaoBinding)

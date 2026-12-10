@@ -56,6 +56,10 @@ export async function authRoutes(app: FastifyInstance) {
       await writeLoginLog(false, user.id, 'USER_DISABLED')
       return reply.code(403).send({ message: '该账号已被停用，请联系管理员' })
     }
+    if (user.kind === 'AGENT') {
+      await writeLoginLog(false, user.id, 'USER_DISABLED')
+      return reply.code(403).send({ message: '这是 Agent 账号，只能通过 API Token 访问，不能密码登录' })
+    }
 
     const valid = await bcrypt.compare(password, user.passwordHash)
     if (!valid) {

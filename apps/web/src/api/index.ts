@@ -76,7 +76,13 @@ export const userApi = {
     })
     return data.username
   },
-  async create(payload: { username?: string; realName: string; password?: string; role: UserRole }) {
+  async create(payload: {
+    username?: string
+    realName: string
+    password?: string
+    role: UserRole
+    kind?: 'HUMAN' | 'AGENT'
+  }) {
     const { data } = await apiClient.post<{ user: UserDTO; initialPassword: string }>(
       '/users',
       payload
@@ -85,7 +91,13 @@ export const userApi = {
   },
   async update(
     id: number,
-    payload: { username?: string; realName?: string; role?: UserRole; isActive?: boolean }
+    payload: {
+      username?: string
+      realName?: string
+      role?: UserRole
+      kind?: 'HUMAN' | 'AGENT'
+      isActive?: boolean
+    }
   ) {
     const { data } = await apiClient.patch<{ user: UserDTO }>(`/users/${id}`, payload)
     return data.user
@@ -100,6 +112,33 @@ export const userApi = {
 }
 
 // Projects
+export interface ApiTokenDTO {
+  id: number
+  name: string
+  note: string
+  prefix: string
+  masked: string
+  lastUsedAt: string | null
+  expiresAt: string | null
+  revokedAt: string | null
+  createdAt: string
+}
+
+export const apiTokenApi = {
+  async list() {
+    const { data } = await apiClient.get<{ items: ApiTokenDTO[] }>('/api-tokens')
+    return data.items
+  },
+  async create(payload: { name: string; note?: string; expiresInDays?: number }) {
+    const { data } = await apiClient.post<{ token: string; item: ApiTokenDTO }>('/api-tokens', payload)
+    return data
+  },
+  async revoke(id: number) {
+    const { data } = await apiClient.delete<{ message: string }>(`/api-tokens/${id}`)
+    return data
+  }
+}
+
 export const workItemMetaApi = {
   async get() {
     const { data } = await apiClient.get<WorkItemMetaConfig>('/work-item-meta')
