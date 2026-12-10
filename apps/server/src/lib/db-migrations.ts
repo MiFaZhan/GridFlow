@@ -877,6 +877,55 @@ CREATE TABLE IF NOT EXISTS \`operation_logs\` (
     ]
   },
   {
+    id: '20261210_009_api_tokens',
+    description: '新增 API 令牌表与成员类型（供 MCP / CLI / Agent 使用）',
+    tables: [
+      {
+        name: 'api_tokens',
+        createSql: `
+CREATE TABLE IF NOT EXISTS \`api_tokens\` (
+  \`id\` INTEGER NOT NULL AUTO_INCREMENT,
+  \`user_id\` INTEGER NOT NULL,
+  \`name\` VARCHAR(64) NOT NULL,
+  \`token_hash\` VARCHAR(64) NOT NULL,
+  \`prefix\` VARCHAR(16) NOT NULL,
+  \`note\` VARCHAR(255) NOT NULL DEFAULT '',
+  \`last_used_at\` DATETIME(3) NULL,
+  \`expires_at\` DATETIME(3) NULL,
+  \`revoked_at\` DATETIME(3) NULL,
+  \`created_at\` DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+
+  UNIQUE INDEX \`api_tokens_token_hash_key\`(\`token_hash\`),
+  INDEX \`api_tokens_user_id_idx\`(\`user_id\`),
+  PRIMARY KEY (\`id\`)
+) DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
+        `.trim(),
+        columns: [
+          { name: 'id', definitionSql: 'INTEGER NOT NULL AUTO_INCREMENT' },
+          { name: 'user_id', definitionSql: 'INTEGER NOT NULL' },
+          { name: 'name', definitionSql: 'VARCHAR(64) NOT NULL' },
+          { name: 'token_hash', definitionSql: 'VARCHAR(64) NOT NULL' },
+          { name: 'prefix', definitionSql: 'VARCHAR(16) NOT NULL' },
+          { name: 'note', definitionSql: "VARCHAR(255) NOT NULL DEFAULT ''" },
+          { name: 'last_used_at', definitionSql: 'DATETIME(3) NULL' },
+          { name: 'expires_at', definitionSql: 'DATETIME(3) NULL' },
+          { name: 'revoked_at', definitionSql: 'DATETIME(3) NULL' },
+          { name: 'created_at', definitionSql: 'DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3)' }
+        ]
+      }
+    ],
+    columns: [{ table: 'users', column: 'kind', definitionSql: "VARCHAR(16) NOT NULL DEFAULT 'HUMAN'" }],
+    foreignKeys: [
+      {
+        table: 'api_tokens',
+        referencedTable: 'users',
+        constraintName: 'api_tokens_user_id_fkey',
+        addSql:
+          'ALTER TABLE `api_tokens` ADD CONSTRAINT `api_tokens_user_id_fkey` FOREIGN KEY (`user_id`) REFERENCES `users`(`id`) ON DELETE CASCADE ON UPDATE CASCADE'
+      }
+    ]
+  },
+  {
     id: '20261210_008_work_item_meta_configurable',
     description: '工作项类型 / 完成状态改为可配置字符串（枚举不再写死在 DDL 中）',
     columnModifications: [
