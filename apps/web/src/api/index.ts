@@ -20,6 +20,7 @@ import type {
   UserRole,
   WorkItemDTO,
   WorkItemLogDTO,
+  WorkItemMetaConfig,
   WorkItemPriority,
   WorkItemStatus,
   WorkItemType,
@@ -99,6 +100,27 @@ export const userApi = {
 }
 
 // Projects
+export const workItemMetaApi = {
+  async get() {
+    const { data } = await apiClient.get<WorkItemMetaConfig>('/work-item-meta')
+    return data
+  },
+  async save(payload: WorkItemMetaConfig) {
+    const { data } = await apiClient.put<{ message: string; config: WorkItemMetaConfig }>(
+      '/work-item-meta',
+      payload
+    )
+    return data
+  },
+  async usage(code: string, field: 'type' | 'status') {
+    const { data } = await apiClient.get<{ code: string; field: string; count: number }>(
+      '/work-item-meta/usage',
+      { params: { code, field } }
+    )
+    return data.count
+  }
+}
+
 export const projectApi = {
   async list(includeArchived = false) {
     const { data } = await apiClient.get<{ items: ProjectDTO[] }>('/projects', {

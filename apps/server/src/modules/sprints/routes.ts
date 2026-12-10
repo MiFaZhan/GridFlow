@@ -2,6 +2,7 @@ import type { FastifyInstance } from 'fastify'
 import dayjs from 'dayjs'
 import { z } from 'zod'
 import {
+  isClosedStatus,
   UNFINISHED_STATUSES,
   type SprintDeleteWorkItemAction,
   type SprintDTO,
@@ -193,7 +194,7 @@ export async function sprintRoutes(app: FastifyInstance) {
         if (!stat) continue
         stat.total += 1
         if (item.status === 'RELEASED') stat.released += 1
-        else if (item.status === 'COMPLETED') stat.completed += 1
+        else if (isClosedStatus(item.status)) stat.completed += 1
         else if (item.status === 'PENDING_RELEASE') stat.pendingRelease += 1
         else if (item.status === 'IN_PROGRESS' || item.status === 'INTEGRATING') stat.inProgress += 1
         else stat.notStarted += 1

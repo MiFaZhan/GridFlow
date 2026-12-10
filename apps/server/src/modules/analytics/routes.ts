@@ -1,5 +1,10 @@
 import type { FastifyInstance } from 'fastify'
-import { WORK_ITEM_STATUS_LIST, type WorkItemStatus } from '@proj-manager/shared'
+import {
+  CLOSED_STATUS_CODES,
+  isClosedStatus,
+  WORK_ITEM_STATUS_LIST,
+  type WorkItemStatus
+} from '@proj-manager/shared'
 import { prisma } from '../../lib/prisma.js'
 import { formatDateOnly } from '../../lib/formatters.js'
 import type { Prisma } from '@prisma/client'
@@ -25,7 +30,7 @@ export async function analyticsRoutes(app: FastifyInstance) {
 
     const total = items.length
     const released = items.filter((i) => i.status === 'RELEASED').length
-    const completed = items.filter((i) => i.status === 'COMPLETED').length
+    const completed = items.filter((i) => i.status !== 'RELEASED' && isClosedStatus(i.status)).length
     const pendingRelease = items.filter((i) => i.status === 'PENDING_RELEASE').length
     const inProgress = items.filter((i) => ['IN_PROGRESS', 'INTEGRATING'].includes(i.status)).length
     const notStarted = items.filter((i) => ['NOT_STARTED', 'UNSCHEDULED'].includes(i.status)).length
@@ -155,7 +160,7 @@ export async function analyticsRoutes(app: FastifyInstance) {
       const currentTotal = rows.reduce((sum, r) => sum + r._count._all, 0)
       const carriedOut = carryOutMap.get(s.id) ?? 0
       const done = rows
-        .filter((r) => r.status === 'COMPLETED' || r.status === 'RELEASED')
+        .filter((r) => CLOSED_STATUS_CODES.includes(r.status))
         .reduce((sum, r) => sum + r._count._all, 0)
       const rel = rows
         .filter((r) => r.status === 'RELEASED')

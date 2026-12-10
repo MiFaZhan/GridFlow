@@ -5,6 +5,7 @@ import {
   getPriorityMeta,
   getStatusMeta,
   getTypeMeta,
+  isClosedStatus,
   parseEmbeddedImages,
   type WorkItemStatus
 } from '@proj-manager/shared'
@@ -142,7 +143,7 @@ export function buildMarkdownReport(
 
   let groupIdx = 1
   for (const [groupName, groupItems] of grouped.entries()) {
-    const gDone = groupItems.filter((i) => ['COMPLETED', 'RELEASED'].includes(i.status)).length
+    const gDone = groupItems.filter((i) => isClosedStatus(i.status)).length
     lines.push(`## ${groupIdx}. ${groupName}（${gDone}/${groupItems.length} 完成）`)
 
     const buckets: Array<{ label: string; statuses: WorkItemStatus[] }> = [

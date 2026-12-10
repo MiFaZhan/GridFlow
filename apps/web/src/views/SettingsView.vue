@@ -12,9 +12,12 @@ import type {
   ProjectDTO,
   UserDTO,
   UserRole,
+  WorkItemStatusConfig,
+  WorkItemTypeConfig,
   YunxiaoEnterpriseConfigDTO
 } from '@proj-manager/shared'
-import { authApi, projectApi, storageApi, userApi, yunxiaoApi } from '@/api'
+import { applyWorkItemMeta } from '@proj-manager/shared'
+import { authApi, projectApi, storageApi, userApi, workItemMetaApi, yunxiaoApi } from '@/api'
 import { useAuthStore } from '@/stores/auth'
 import { useWorkspaceStore } from '@/stores/workspace'
 import YunxiaoBindDialog from '@/components/yunxiao/YunxiaoBindDialog.vue'
@@ -49,6 +52,78 @@ const userForm = reactive({
   password: '',
   role: 'MEMBER' as UserRole
 })
+
+// Work item meta（工作项类型 / 完成状态，可配）
+const metaLoading = ref(false)
+const metaSaving = ref(false)
+const typeRows = ref<WorkItemTypeConfig[]>([])
+const statusRows = ref<WorkItemStatusConfig[]>([])
+
+const NEUTRAL_COLORS = {
+  color: '#475569',
+  bgColor: '#f8fafc',
+  borderColor: '#cbd5e1',
+  dotColor: '#64748b'
+}
+
+async function loadWorkItemMetaConfig() {
+  metaLoading.value = true
+  try {
+    const config = await workItemMetaApi.get()
+    typeRows.value = config.types.map((t) => ({ ...t }))
+    statusRows.value = config.statuses.map((st) => ({ ...st }))
+  } catch {
+    ElMessage.error('读取工作项配置失败')
+  } finally {
+    metaLoading.value = false
+  }
+}
+
+function moveRow<T>(rows: T[], index: number, delta: number) {
+  const target = index + delta
+  if (target < 0 || target >= rows.length) return
+  const [row] = rows.splice(index, 1)
+  rows.splice(target, 0, row)
+}
+
+function addTypeRow() {
+  typeRows.value.push({
+    code: `TYPE_${String(Date.now()).slice(-5)}`,
+    label: `新类型${typeRows.value.length + 1}`,
+    ...NEUTRAL_COLORS,
+    enabled: true
+  })
+}
+
+function addStatusRow() {
+  statusRows.value.push({
+    code: `STATUS_${String(Date.now()).slice(-5)}`,
+    label: `新状态${statusRows.value.length + 1}`,
+    ...NEUTRAL_COLORS,
+    enabled: true,
+    closed: false,
+    showOnKanban: true
+  })
+}
+
+async function saveWorkItemMetaConfig() {
+  metaSaving.value = true
+  try {
+    const res = await workItemMetaApi.save({
+      types: typeRows.value,
+      statuses: statusRows.value
+    })
+    applyWorkItemMeta(res.config)
+    ElMessage.success('配置已保存，页面即将刷新')
+    setTimeout(() => window.location.reload(), 600)
+  } catch (err: unknown) {
+    const message =
+      (err as { response?: { data?: { message?: string } } })?.response?.data?.message || '保存失败'
+    ElMessage.error(message)
+  } finally {
+    metaSaving.value = false
+  }
+}
 
 // Profile & Password
 const profileForm = reactive({
@@ -495,6 +570,7 @@ onMounted(() => {
     loadProjects()
     loadUsers()
     loadObsConfig()
+    loadWorkItemMetaConfig()
   }
 })
 </script>
@@ -650,6 +726,116 @@ onMounted(() => {
                     @click="toggleUserActive(row)"
                   >
                     {{ row.isActive ? '停用' : '启用' }}
+                  </el-button>
+                </template>
+              </el-table-column>
+            </el-table>
+          </div>
+        </el-tab-pane>
+
+        <el-tab-pane v-if="auth.isAdmin" label="工作项类型与状态" name="work-item-meta">
+          <div class="tab-toolbar">
+            <span class="text-xs text-slate-500">
+              类型与完成状态均可自定义（增删、改名、改色、调序）。
+              <strong>REQ / BUG</strong> 与 <strong>UNSCHEDULED / NOT_STARTED / COMPLETED / RELEASED</strong>
+              是内置语义锚点，可改名改色，但不能删除或停用（统计与结转规则依赖它们）。
+            </span>
+            <div class="flex items-center gap-2">
+              <el-button size="small" :icon="Refresh" @click="loadWorkItemMetaConfig">重新加载</el-button>
+              <el-button size="small" type="primary" :loading="metaSaving" @click="saveWorkItemMetaConfig">
+                保存配置
+              </el-button>
+            </div>
+          </div>
+
+          <div class="pm-card p-4">
+            <div class="mb-2 flex items-center justify-between">
+              <h3 class="text-sm font-semibold text-slate-700">工作项类型（{{ typeRows.length }}）</h3>
+              <el-button size="small" :icon="Plus" @click="addTypeRow">新增类型</el-button>
+            </div>
+            <el-table v-loading="metaLoading" :data="typeRows" size="small">
+              <el-table-column label="标识" width="190">
+                <template #default="{ row }">
+                  <el-input v-model="row.code" size="small" :disabled="row.system" placeholder="如 FEATURE" />
+                </template>
+              </el-table-column>
+              <el-table-column label="名称" min-width="150">
+                <template #default="{ row }">
+                  <el-input v-model="row.label" size="small" maxlength="20" />
+                </template>
+              </el-table-column>
+              <el-table-column label="颜色" width="110" align="center">
+                <template #default="{ row }">
+                  <el-color-picker v-model="row.color" size="small" />
+                </template>
+              </el-table-column>
+              <el-table-column label="启用" width="80" align="center">
+                <template #default="{ row }">
+                  <el-switch v-model="row.enabled" :disabled="row.system" size="small" />
+                </template>
+              </el-table-column>
+              <el-table-column label="顺序" width="110" align="center">
+                <template #default="{ $index }">
+                  <el-button link size="small" :disabled="$index === 0" @click="moveRow(typeRows, $index, -1)">↑</el-button>
+                  <el-button link size="small" :disabled="$index === typeRows.length - 1" @click="moveRow(typeRows, $index, 1)">↓</el-button>
+                </template>
+              </el-table-column>
+              <el-table-column label="操作" width="80" align="right">
+                <template #default="{ row, $index }">
+                  <el-button link type="danger" size="small" :disabled="row.system" @click="typeRows.splice($index, 1)">
+                    删除
+                  </el-button>
+                </template>
+              </el-table-column>
+            </el-table>
+          </div>
+
+          <div class="pm-card mt-4 p-4">
+            <div class="mb-2 flex items-center justify-between">
+              <h3 class="text-sm font-semibold text-slate-700">完成状态（{{ statusRows.length }}）</h3>
+              <el-button size="small" :icon="Plus" @click="addStatusRow">新增状态</el-button>
+            </div>
+            <el-table v-loading="metaLoading" :data="statusRows" size="small">
+              <el-table-column label="标识" width="180">
+                <template #default="{ row }">
+                  <el-input v-model="row.code" size="small" :disabled="row.system" placeholder="如 TESTING" />
+                </template>
+              </el-table-column>
+              <el-table-column label="名称" min-width="130">
+                <template #default="{ row }">
+                  <el-input v-model="row.label" size="small" maxlength="20" />
+                </template>
+              </el-table-column>
+              <el-table-column label="颜色" width="100" align="center">
+                <template #default="{ row }">
+                  <el-color-picker v-model="row.color" size="small" />
+                </template>
+              </el-table-column>
+              <el-table-column label="视为完成" width="96" align="center">
+                <template #default="{ row }">
+                  <el-switch v-model="row.closed" size="small" :disabled="row.system" />
+                </template>
+              </el-table-column>
+              <el-table-column label="看板列" width="86" align="center">
+                <template #default="{ row }">
+                  <el-switch v-model="row.showOnKanban" size="small" :disabled="row.code === 'UNSCHEDULED'" />
+                </template>
+              </el-table-column>
+              <el-table-column label="启用" width="80" align="center">
+                <template #default="{ row }">
+                  <el-switch v-model="row.enabled" size="small" :disabled="row.system" />
+                </template>
+              </el-table-column>
+              <el-table-column label="顺序" width="110" align="center">
+                <template #default="{ $index }">
+                  <el-button link size="small" :disabled="$index === 0" @click="moveRow(statusRows, $index, -1)">↑</el-button>
+                  <el-button link size="small" :disabled="$index === statusRows.length - 1" @click="moveRow(statusRows, $index, 1)">↓</el-button>
+                </template>
+              </el-table-column>
+              <el-table-column label="操作" width="80" align="right">
+                <template #default="{ row, $index }">
+                  <el-button link type="danger" size="small" :disabled="row.system" @click="statusRows.splice($index, 1)">
+                    删除
                   </el-button>
                 </template>
               </el-table-column>

@@ -24,27 +24,10 @@ enum SprintStatus {
   CLOSED
 }
 
-enum WorkItemType {
-  REQ
-  BUG
-  RESEARCH
-  OTHER
-}
-
 enum WorkItemPriority {
   P0
   P1
   P2
-}
-
-enum WorkItemStatus {
-  UNSCHEDULED
-  NOT_STARTED
-  IN_PROGRESS
-  INTEGRATING
-  COMPLETED
-  PENDING_RELEASE
-  RELEASED
 }
 
 model User {
@@ -141,12 +124,12 @@ model WorkItem {
   code           String           @unique @db.VarChar(64)
   projectId      Int              @map("project_id")
   moduleName     String           @default("") @map("module_name") @db.VarChar(100)
-  type           WorkItemType     @default(REQ)
+  type           String           @default("REQ") @db.VarChar(32)
   description    String           @db.Text
   priority       WorkItemPriority @default(P1)
   ownerId        Int?             @map("owner_id")
   sprintId       Int?             @map("sprint_id")
-  status         WorkItemStatus   @default(UNSCHEDULED)
+  status         String           @default("UNSCHEDULED") @db.VarChar(32)
   carryOverCount Int              @default(0) @map("carry_over_count")
   remark         String?          @db.Text
   sortOrder      Int              @default(0) @map("sort_order")
@@ -193,7 +176,7 @@ model SprintCarryOverRecord {
   workItemId    Int            @map("work_item_id")
   fromSprintId  Int            @map("from_sprint_id")
   toSprintId    Int            @map("to_sprint_id")
-  statusAtCarry WorkItemStatus @map("status_at_carry")
+  statusAtCarry String @map("status_at_carry") @db.VarChar(32)
   operatorId    Int?           @map("operator_id")
   carriedAt     DateTime       @default(now()) @map("carried_at")
 

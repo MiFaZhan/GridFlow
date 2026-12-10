@@ -2,6 +2,7 @@ import type { FastifyInstance } from 'fastify'
 import dayjs from 'dayjs'
 import { z } from 'zod'
 import {
+  CLOSED_STATUS_CODES,
   canAssignWorkItemOwner,
   canCreateWorkItemForOwner,
   canDeleteWorkItem,
@@ -10,7 +11,10 @@ import {
   getPriorityMeta,
   getStatusMeta,
   getTypeMeta,
+  isClosedStatus,
   isWorkItemInClosedSprint,
+  WORK_ITEM_STATUS_LIST,
+  WORK_ITEM_TYPE_LIST,
   type WorkItemPriority,
   type WorkItemStatus,
   type WorkItemType
@@ -20,17 +24,16 @@ import { generateUniqueWorkItemCode } from '../../lib/code-gen.js'
 import { formatWorkItem, WORK_ITEM_INCLUDE } from '../../lib/formatters.js'
 import type { Prisma } from '@prisma/client'
 
-const typeEnum = z.enum(['REQ', 'BUG', 'RESEARCH', 'OTHER'])
 const priorityEnum = z.enum(['P0', 'P1', 'P2'])
-const statusEnum = z.enum([
-  'UNSCHEDULED',
-  'NOT_STARTED',
-  'IN_PROGRESS',
-  'INTEGRATING',
-  'COMPLETED',
-  'PENDING_RELEASE',
-  'RELEASED'
-])
+// 类型与状态是运行时可配置的，这里改成按共享枚举表动态校验（表内容由 applyWorkItemMeta 原地刷新）
+const typeEnum = z
+  .string()
+  .trim()
+  .refine((v) => WORK_ITEM_TYPE_LIST.some((t) => t.value === v), { message: '无效的工作项类型' })
+const statusEnum = z
+  .string()
+  .trim()
+  .refine((v) => WORK_ITEM_STATUS_LIST.some((st) => st.value === v), { message: '无效的完成状态' })
 
 const createWorkItemSchema = z.object({
   projectId: z.number().int().positive('请选择项目'),
@@ -178,9 +181,9 @@ export async function workItemRoutes(app: FastifyInstance) {
     if (q.backlogTab === 'unscheduled') {
       andConditions.push({ sprintId: null })
     } else if (q.backlogTab === 'active') {
-      andConditions.push({ sprintId: { not: null }, status: { notIn: ['COMPLETED', 'RELEASED'] } })
+      andConditions.push({ sprintId: { not: null }, status: { notIn: CLOSED_STATUS_CODES } })
     } else if (q.backlogTab === 'done') {
-      andConditions.push({ status: { in: ['COMPLETED', 'RELEASED'] } })
+      andConditions.push({ status: { in: CLOSED_STATUS_CODES } })
     }
 
     const projectIds = parseCsvInts(q.projectIds)
@@ -387,7 +390,7 @@ export async function workItemRoutes(app: FastifyInstance) {
 
     for (const r of filteredRows) {
       if (r.status === 'RELEASED') released++
-      else if (r.status === 'COMPLETED') completed++
+      else if (isClosedStatus(r.status)) completed++
       else if (r.status === 'PENDING_RELEASE') pendingRelease++
       else if (r.status === 'IN_PROGRESS' || r.status === 'INTEGRATING') inProgress++
       else if (r.status === 'NOT_STARTED') notStarted++
@@ -395,7 +398,7 @@ export async function workItemRoutes(app: FastifyInstance) {
 
       if (r.carryOverCount > 0) carriedOver++
 
-      const isDone = r.status === 'RELEASED' || r.status === 'COMPLETED'
+      const isDone = isClosedStatus(r.status)
       if (!byProjectMap.has(r.projectId)) {
         byProjectMap.set(r.projectId, {
           projectId: r.projectId,

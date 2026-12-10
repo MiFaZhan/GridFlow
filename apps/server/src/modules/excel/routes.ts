@@ -2,6 +2,7 @@ import type { FastifyInstance } from 'fastify'
 import bcrypt from 'bcryptjs'
 import dayjs from 'dayjs'
 import { z } from 'zod'
+import { WORK_ITEM_STATUS_LIST } from '@proj-manager/shared'
 import { prisma } from '../../lib/prisma.js'
 import { resolveInitialMemberPassword } from '../../config/env.js'
 import { generateUniqueWorkItemCode } from '../../lib/code-gen.js'
@@ -39,15 +40,10 @@ const commitImportSchema = z.object({
       priority: z.enum(['P0', 'P1', 'P2']),
       ownerName: z.string().nullable().optional(),
       sprintSheetKey: z.string().nullable().optional(),
-      status: z.enum([
-        'UNSCHEDULED',
-        'NOT_STARTED',
-        'IN_PROGRESS',
-        'INTEGRATING',
-        'COMPLETED',
-        'PENDING_RELEASE',
-        'RELEASED'
-      ]),
+      status: z
+        .string()
+        .trim()
+        .refine((v) => WORK_ITEM_STATUS_LIST.some((st) => st.value === v), { message: '无效的完成状态' }),
       remark: z.string().nullable().optional()
     })
   )

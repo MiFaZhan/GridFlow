@@ -162,12 +162,12 @@ CREATE TABLE IF NOT EXISTS \`work_items\` (
   \`code\` VARCHAR(64) NOT NULL,
   \`project_id\` INTEGER NOT NULL,
   \`module_name\` VARCHAR(100) NOT NULL DEFAULT '',
-  \`type\` ENUM('REQ', 'BUG', 'RESEARCH', 'OTHER') NOT NULL DEFAULT 'REQ',
+  \`type\` VARCHAR(32) NOT NULL DEFAULT 'REQ',
   \`description\` TEXT NOT NULL,
   \`priority\` ENUM('P0', 'P1', 'P2') NOT NULL DEFAULT 'P1',
   \`owner_id\` INTEGER NULL,
   \`sprint_id\` INTEGER NULL,
-  \`status\` ENUM('UNSCHEDULED', 'NOT_STARTED', 'IN_PROGRESS', 'INTEGRATING', 'COMPLETED', 'PENDING_RELEASE', 'RELEASED') NOT NULL DEFAULT 'UNSCHEDULED',
+  \`status\` VARCHAR(32) NOT NULL DEFAULT 'UNSCHEDULED',
   \`carry_over_count\` INTEGER NOT NULL DEFAULT 0,
   \`remark\` TEXT NULL,
   \`sort_order\` INTEGER NOT NULL DEFAULT 0,
@@ -191,15 +191,14 @@ CREATE TABLE IF NOT EXISTS \`work_items\` (
           { name: 'code', definitionSql: "VARCHAR(64) NOT NULL DEFAULT ''" },
           { name: 'project_id', definitionSql: 'INTEGER NOT NULL' },
           { name: 'module_name', definitionSql: "VARCHAR(100) NOT NULL DEFAULT ''" },
-          { name: 'type', definitionSql: "ENUM('REQ', 'BUG', 'RESEARCH', 'OTHER') NOT NULL DEFAULT 'REQ'" },
+          { name: 'type', definitionSql: "VARCHAR(32) NOT NULL DEFAULT 'REQ'" },
           { name: 'description', definitionSql: 'TEXT NOT NULL' },
           { name: 'priority', definitionSql: "ENUM('P0', 'P1', 'P2') NOT NULL DEFAULT 'P1'" },
           { name: 'owner_id', definitionSql: 'INTEGER NULL' },
           { name: 'sprint_id', definitionSql: 'INTEGER NULL' },
           {
             name: 'status',
-            definitionSql:
-              "ENUM('UNSCHEDULED', 'NOT_STARTED', 'IN_PROGRESS', 'INTEGRATING', 'COMPLETED', 'PENDING_RELEASE', 'RELEASED') NOT NULL DEFAULT 'UNSCHEDULED'"
+            definitionSql: "VARCHAR(32) NOT NULL DEFAULT 'UNSCHEDULED'"
           },
           { name: 'carry_over_count', definitionSql: 'INTEGER NOT NULL DEFAULT 0' },
           { name: 'remark', definitionSql: 'TEXT NULL' },
@@ -247,7 +246,7 @@ CREATE TABLE IF NOT EXISTS \`sprint_carry_over_records\` (
   \`work_item_id\` INTEGER NOT NULL,
   \`from_sprint_id\` INTEGER NOT NULL,
   \`to_sprint_id\` INTEGER NOT NULL,
-  \`status_at_carry\` ENUM('UNSCHEDULED', 'NOT_STARTED', 'IN_PROGRESS', 'INTEGRATING', 'COMPLETED', 'PENDING_RELEASE', 'RELEASED') NOT NULL,
+  \`status_at_carry\` VARCHAR(32) NOT NULL,
   \`operator_id\` INTEGER NULL,
   \`carried_at\` DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
 
@@ -264,8 +263,7 @@ CREATE TABLE IF NOT EXISTS \`sprint_carry_over_records\` (
           { name: 'to_sprint_id', definitionSql: 'INTEGER NOT NULL' },
           {
             name: 'status_at_carry',
-            definitionSql:
-              "ENUM('UNSCHEDULED', 'NOT_STARTED', 'IN_PROGRESS', 'INTEGRATING', 'COMPLETED', 'PENDING_RELEASE', 'RELEASED') NOT NULL DEFAULT 'NOT_STARTED'"
+            definitionSql: "VARCHAR(32) NOT NULL DEFAULT 'NOT_STARTED'"
           },
           { name: 'operator_id', definitionSql: 'INTEGER NULL' },
           { name: 'carried_at', definitionSql: 'DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3)' }
@@ -875,6 +873,32 @@ CREATE TABLE IF NOT EXISTS \`operation_logs\` (
         table: 'login_logs',
         column: 'login_type',
         definitionSql: "VARCHAR(16) NOT NULL DEFAULT 'PASSWORD'"
+      }
+    ]
+  },
+  {
+    id: '20261210_008_work_item_meta_configurable',
+    description: '工作项类型 / 完成状态改为可配置字符串（枚举不再写死在 DDL 中）',
+    columnModifications: [
+      {
+        table: 'work_items',
+        column: 'type',
+        requiredTypeToken: 'varchar',
+        modifySql: "ALTER TABLE `work_items` MODIFY COLUMN `type` VARCHAR(32) NOT NULL DEFAULT 'REQ'"
+      },
+      {
+        table: 'work_items',
+        column: 'status',
+        requiredTypeToken: 'varchar',
+        modifySql:
+          "ALTER TABLE `work_items` MODIFY COLUMN `status` VARCHAR(32) NOT NULL DEFAULT 'UNSCHEDULED'"
+      },
+      {
+        table: 'sprint_carry_over_records',
+        column: 'status_at_carry',
+        requiredTypeToken: 'varchar',
+        modifySql:
+          "ALTER TABLE `sprint_carry_over_records` MODIFY COLUMN `status_at_carry` VARCHAR(32) NOT NULL DEFAULT 'NOT_STARTED'"
       }
     ]
   }

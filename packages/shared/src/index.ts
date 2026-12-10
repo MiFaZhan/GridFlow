@@ -4,18 +4,14 @@ export type ProjectCategory = 'PRODUCT' | 'CUSTOMER'
 
 export type SprintStatus = 'PLANNED' | 'ACTIVE' | 'CLOSED'
 
-export type WorkItemType = 'REQ' | 'BUG' | 'RESEARCH' | 'OTHER'
+// 工作项类型 / 完成状态是「可配置枚举」：值集合来自 system_settings 里的运行时配置，
+// 因此这里的类型别名是 string，默认集合由 DEFAULT_WORK_ITEM_* 提供，
+// 通过 applyWorkItemMeta() 在进程启动时（服务端）或首屏渲染前（浏览器）原地填充。
+export type WorkItemType = string
 
 export type WorkItemPriority = 'P0' | 'P1' | 'P2'
 
-export type WorkItemStatus =
-  | 'UNSCHEDULED'
-  | 'NOT_STARTED'
-  | 'IN_PROGRESS'
-  | 'INTEGRATING'
-  | 'COMPLETED'
-  | 'PENDING_RELEASE'
-  | 'RELEASED'
+export type WorkItemStatus = string
 
 export interface EnumMeta<T extends string> {
   value: T
@@ -234,6 +230,211 @@ export function getCodePrefix(type: WorkItemType): 'REQ' | 'BUG' | 'OTH' {
   if (type === 'REQ') return 'REQ'
   if (type === 'BUG') return 'BUG'
   return 'OTH'
+}
+
+// ─────────────────────────────────────────────────────────────
+// 可配置的工作项类型 / 完成状态
+// ─────────────────────────────────────────────────────────────
+
+export interface WorkItemTypeConfig {
+  /** 稳定标识，写进 work_items.type；创建后不建议修改 */
+  code: string
+  label: string
+  color: string
+  bgColor: string
+  borderColor: string
+  dotColor: string
+  /** 展示顺序（保存时按数组下标重算） */
+  order?: number
+  /** false = 停用（不在下拉/看板出现），老数据仍保留 */
+  enabled: boolean
+  /** 内置项不可删除，只允许改展示属性 */
+  system?: boolean
+}
+
+export interface WorkItemStatusConfig extends WorkItemTypeConfig {
+  /** true = 视为已完成：不计入「未完成」、计入完成率与「已完成」筛选 */
+  closed: boolean
+  /** false = 不进看板列（如「未排期」） */
+  showOnKanban: boolean
+}
+
+export interface WorkItemMetaConfig {
+  types: WorkItemTypeConfig[]
+  statuses: WorkItemStatusConfig[]
+}
+
+export const DEFAULT_WORK_ITEM_TYPES: WorkItemTypeConfig[] = WORK_ITEM_TYPE_LIST.map((m) => ({
+  code: m.value,
+  label: m.label,
+  color: m.color,
+  bgColor: m.bgColor,
+  borderColor: m.borderColor,
+  dotColor: m.dotColor,
+  enabled: true,
+  system: m.value === 'REQ' || m.value === 'BUG'
+}))
+
+/** 内置状态：code 不可删除，label / 颜色 / 顺序可改 */
+export const DEFAULT_WORK_ITEM_STATUSES: WorkItemStatusConfig[] = [
+  ...WORK_ITEM_STATUS_LIST.map((m) => ({
+    code: m.value,
+    label: m.label,
+    color: m.color,
+    bgColor: m.bgColor,
+    borderColor: m.borderColor,
+    dotColor: m.dotColor,
+    enabled: true,
+    closed: m.value === 'COMPLETED' || m.value === 'RELEASED',
+    showOnKanban: m.value !== 'UNSCHEDULED',
+    system: m.value === 'COMPLETED' || m.value === 'RELEASED' || m.value === 'UNSCHEDULED'
+  }))
+]
+
+/** 语义锚点：这些 code 被统计口径引用，配置里必须存在且不可停用 */
+export const REQUIRED_STATUS_CODES = ['UNSCHEDULED', 'NOT_STARTED', 'COMPLETED', 'RELEASED'] as const
+
+/** 视为已完成的状态 code（由 applyWorkItemMeta 维护） */
+export const CLOSED_STATUS_CODES: string[] = ['COMPLETED', 'RELEASED']
+
+export function isClosedStatus(value: WorkItemStatus): boolean {
+  return CLOSED_STATUS_CODES.includes(value)
+}
+
+export function isReleasedStatus(value: WorkItemStatus): boolean {
+  return value === 'RELEASED'
+}
+
+function sortByOrder<T extends { order?: number }>(list: T[]): T[] {
+  return [...list].sort((a, b) => (a.order ?? 0) - (b.order ?? 0))
+}
+
+/**
+ * 用运行时配置原地刷新共享枚举表。
+ * 原地修改是刻意的：所有既有 `WORK_ITEM_*_LIST` 引用（Vue 模板、zod 校验）无需改动即可生效。
+ */
+export function applyWorkItemMeta(config: Partial<WorkItemMetaConfig> | null | undefined): void {
+  const types = sortByOrder(config?.types?.length ? config.types : DEFAULT_WORK_ITEM_TYPES)
+  const statuses = sortByOrder(config?.statuses?.length ? config.statuses : DEFAULT_WORK_ITEM_STATUSES)
+
+  WORK_ITEM_TYPE_LIST.splice(
+    0,
+    WORK_ITEM_TYPE_LIST.length,
+    ...types
+      .filter((t) => t.enabled)
+      .map((t) => ({
+        value: t.code,
+        label: t.label,
+        color: t.color,
+        bgColor: t.bgColor,
+        borderColor: t.borderColor,
+        dotColor: t.dotColor
+      }))
+  )
+
+  WORK_ITEM_STATUS_LIST.splice(
+    0,
+    WORK_ITEM_STATUS_LIST.length,
+    ...statuses
+      .filter((s) => s.enabled)
+      .map((s) => ({
+        value: s.code,
+        label: s.label,
+        color: s.color,
+        bgColor: s.bgColor,
+        borderColor: s.borderColor,
+        dotColor: s.dotColor
+      }))
+  )
+
+  for (const key of Object.keys(TYPE_LABEL_TO_ENUM)) delete TYPE_LABEL_TO_ENUM[key]
+  for (const t of types) if (t.enabled) TYPE_LABEL_TO_ENUM[t.label] = t.code
+
+  for (const key of Object.keys(STATUS_LABEL_TO_ENUM)) delete STATUS_LABEL_TO_ENUM[key]
+  for (const s of statuses) if (s.enabled) STATUS_LABEL_TO_ENUM[s.label] = s.code
+
+  KANBAN_STATUS_ORDER.splice(
+    0,
+    KANBAN_STATUS_ORDER.length,
+    ...statuses.filter((s) => s.enabled && s.showOnKanban).map((s) => s.code)
+  )
+
+  UNFINISHED_STATUSES.splice(
+    0,
+    UNFINISHED_STATUSES.length,
+    ...statuses.filter((s) => s.enabled && !s.closed).map((s) => s.code)
+  )
+
+  CLOSED_STATUS_CODES.splice(
+    0,
+    CLOSED_STATUS_CODES.length,
+    ...statuses.filter((s) => s.closed).map((s) => s.code)
+  )
+}
+
+/** 做一次形状校验 + 规范化，供服务端保存前调用 */
+export function normalizeWorkItemMeta(input: WorkItemMetaConfig): {
+  ok: boolean
+  message?: string
+  data?: WorkItemMetaConfig
+} {
+  const codeRe = /^[A-Z][A-Z0-9_]{1,31}$/
+  const hexRe = /^#[0-9a-fA-F]{6}$/
+  const normalizeList = (
+    rows: WorkItemTypeConfig[],
+    kind: '类型' | '状态'
+  ): { ok: boolean; message?: string; rows?: WorkItemTypeConfig[] } => {
+    if (!Array.isArray(rows) || rows.length === 0) return { ok: false, message: `${kind}至少保留一项` }
+    const seen = new Set<string>()
+    const out: WorkItemTypeConfig[] = []
+    for (const [index, row] of rows.entries()) {
+      const code = String(row.code || '').trim().toUpperCase()
+      const label = String(row.label || '').trim()
+      if (!codeRe.test(code)) return { ok: false, message: `${kind}「${row.label || index + 1}」的标识只能是大写字母/数字/下划线，2~32 位` }
+      if (seen.has(code)) return { ok: false, message: `${kind}标识「${code}」重复` }
+      if (!label) return { ok: false, message: `${kind}「${code}」缺少名称` }
+      if (label.length > 20) return { ok: false, message: `${kind}名称「${label}」超过 20 字` }
+      const colors = [row.color, row.bgColor, row.borderColor, row.dotColor]
+      if (!colors.every((c) => hexRe.test(String(c || ''))))
+        return { ok: false, message: `${kind}「${label}」的颜色需要是 #RRGGBB 格式` }
+      seen.add(code)
+      out.push({ ...row, code, label, enabled: row.enabled !== false })
+    }
+    if (!out.some((r) => r.enabled)) return { ok: false, message: `${kind}至少要有一项处于启用状态` }
+    return { ok: true, rows: out }
+  }
+
+  const types = normalizeList(input?.types, '类型')
+  if (!types.ok) return { ok: false, message: types.message }
+
+  const statuses = normalizeList(
+    (input?.statuses || []).map((s) => ({ ...s, closed: !!s.closed, showOnKanban: s.showOnKanban !== false })),
+    '状态'
+  )
+  if (!statuses.ok) return { ok: false, message: statuses.message }
+
+  for (const code of REQUIRED_STATUS_CODES) {
+    const hit = statuses.rows!.find((s) => s.code === code)
+    if (!hit) return { ok: false, message: `内置状态「${code}」不能删除（可改名、可改色）` }
+    if (hit.enabled === false) return { ok: false, message: `内置状态「${hit.label}」不能停用（统计口径依赖它）` }
+  }
+
+  const normalizedStatuses = (statuses.rows as WorkItemStatusConfig[]).map((s, index) => ({
+    ...s,
+    closed: (REQUIRED_STATUS_CODES as readonly string[]).includes(s.code)
+      ? s.code === 'COMPLETED' || s.code === 'RELEASED'
+      : !!s.closed,
+    showOnKanban: s.code === 'UNSCHEDULED' ? false : s.showOnKanban !== false,
+    order: index
+  }))
+
+  return {
+    ok: true,
+    data: {
+      types: types.rows!.map((t, index) => ({ ...t, order: index })) as WorkItemTypeConfig[],
+      statuses: normalizedStatuses
+    }
+  }
 }
 
 // Shared data-permission rules (single source of truth for server & web)

@@ -1,6 +1,7 @@
 import { buildApp } from './app.js'
 import { env } from './config/env.js'
 import { ensureDatabaseSchema } from './lib/db-bootstrap.js'
+import { loadWorkItemMeta } from './lib/work-item-meta.js'
 import { prisma } from './lib/prisma.js'
 
 async function start() {
@@ -11,6 +12,8 @@ async function start() {
     await prisma.$disconnect()
     process.exit(1)
   }
+
+  await loadWorkItemMeta()
 
   const app = await buildApp()
 
