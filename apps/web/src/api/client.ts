@@ -25,7 +25,8 @@ const GLOBAL_GET_PATHS = new Set([
   '/projects/modules',
   '/users',
   '/sprints',
-  '/assets/summary'
+  '/assets/summary',
+  '/feedback/summary'
 ])
 
 export function abortRouteRequests() {
@@ -62,7 +63,11 @@ apiClient.interceptors.response.use(
     const status = error.response?.status
     const message = error.response?.data?.message || error.message || '请求失败，请稍后重试'
 
-    if (status === 401 && !window.location.pathname.startsWith('/login')) {
+    if (
+      status === 401 &&
+      !window.location.pathname.startsWith('/login') &&
+      !window.location.pathname.startsWith('/share/')
+    ) {
       localStorage.removeItem('pm_token')
       localStorage.removeItem('pm_user')
       ElMessage.warning(message)

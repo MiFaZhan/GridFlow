@@ -5,7 +5,8 @@ import { Close, Loading, Picture, Plus } from '@element-plus/icons-vue'
 import {
   composeTextWithImages,
   parseEmbeddedImages,
-  type EmbeddedImage
+  type EmbeddedImage,
+  type UploadedImageDTO
 } from '@proj-manager/shared'
 import { storageApi } from '@/api'
 
@@ -16,12 +17,15 @@ const props = withDefaults(
     rows?: number
     placeholder?: string
     emptyText?: string
+    uploadEnabled?: boolean
+    customUpload?: (file: File) => Promise<UploadedImageDTO>
   }>(),
   {
     readonly: false,
     rows: 3,
     placeholder: '请输入内容，支持直接粘贴或拖拽截图...',
-    emptyText: '暂无内容'
+    emptyText: '暂无内容',
+    uploadEnabled: true
   }
 )
 
@@ -52,6 +56,7 @@ function removeImage(index: number) {
 }
 
 async function uploadFiles(files: File[]) {
+  if (!props.uploadEnabled) return
   const imageFiles = files.filter((f) => f.type.startsWith('image/'))
   if (imageFiles.length === 0) return
 
@@ -61,7 +66,9 @@ async function uploadFiles(files: File[]) {
 
   for (const file of imageFiles) {
     try {
-      const uploaded = await storageApi.uploadImage(file)
+      const uploaded = props.customUpload
+        ? await props.customUpload(file)
+        : await storageApi.uploadImage(file)
       const alt = file.name ? file.name.replace(/\.[^.]+$/, '') : '截图'
       nextImages = [...nextImages, { alt, url: uploaded.url }]
       updateCombined(textValue.value, nextImages)
@@ -160,7 +167,7 @@ function handleFileChange(event: Event) {
       @paste="handlePaste"
     />
 
-    <div class="rich-attachments">
+    <div v-if="uploadEnabled || images.length > 0" class="rich-attachments">
       <div class="rich-gallery">
         <div v-for="(img, idx) in images" :key="`${img.url}-${idx}`" class="thumb-card">
           <el-image
@@ -183,6 +190,7 @@ function handleFileChange(event: Event) {
         </div>
 
         <button
+          v-if="uploadEnabled"
           type="button"
           class="upload-tile"
           :disabled="uploadingCount > 0"
@@ -195,9 +203,9 @@ function handleFileChange(event: Event) {
         </button>
       </div>
 
-      <div class="upload-hint">
+      <div v-if="uploadEnabled" class="upload-hint">
         <el-icon :size="12"><Picture /></el-icon>
-        <span>支持直接在框内 <kbd>⌘/Ctrl+V</kbd> 粘贴截图、拖拽或点击上传（存至华为云 OBS）</span>
+        <span>支持直接在框内 <kbd>⌘/Ctrl+V</kbd> 粘贴截图、拖拽或点击上传</span>
       </div>
     </div>
 

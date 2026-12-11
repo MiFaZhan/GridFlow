@@ -49,11 +49,12 @@ const descFileRef = ref<HTMLInputElement | null>(null)
 const remarkFileRef = ref<HTMLInputElement | null>(null)
 const uploadingField = ref<'description' | 'remark' | null>(null)
 
+const canManageAll = computed(() => auth.can('work_item:manage_all'))
 const assignableUsers = computed(() =>
-  auth.isAdmin ? workspace.users : auth.user ? [auth.user] : []
+  canManageAll.value ? workspace.users : auth.user ? [auth.user] : []
 )
 const assignableSprints = computed(() =>
-  auth.isAdmin ? workspace.sprints : workspace.sprints.filter((s) => s.status !== 'CLOSED')
+  canManageAll.value ? workspace.sprints : workspace.sprints.filter((s) => s.status !== 'CLOSED')
 )
 
 const descParsed = computed(() => parseEmbeddedImages(props.draft.description))
@@ -284,7 +285,7 @@ defineExpose({ focusAndScroll })
     <td class="pm-grid-cell">
       <select v-model="draft.ownerId" class="draft-select" @keydown.esc.prevent="emit('cancel')">
         <option v-for="u in assignableUsers" :key="u.id" :value="u.id">
-          {{ auth.isAdmin ? u.realName : `${u.realName}（本人）` }}
+          {{ canManageAll ? u.realName : `${u.realName}（本人）` }}
         </option>
         <option :value="null">未分配</option>
       </select>

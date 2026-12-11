@@ -5,6 +5,7 @@ import type { LoginFailReason } from '@proj-manager/shared'
 import { prisma } from '../../lib/prisma.js'
 import { markUserLoggedInToday } from '../../lib/login-session.js'
 import { formatUser } from '../../lib/formatters.js'
+import { invalidateRbacCache, resolveUserAuth, USER_ROLES_INCLUDE } from '../../lib/rbac.js'
 import { clientIp, clientUserAgent } from '../../lib/request-meta.js'
 
 const loginSchema = z.object({
@@ -46,7 +47,7 @@ export async function authRoutes(app: FastifyInstance) {
 
     const user = await prisma.user.findUnique({
       where: { username },
-      include: { yunxiaoBinding: true }
+      include: { yunxiaoBinding: true, ...USER_ROLES_INCLUDE }
     })
     if (!user) {
       await writeLoginLog(false, null, 'USER_NOT_FOUND')
@@ -67,24 +68,41 @@ export async function authRoutes(app: FastifyInstance) {
       return reply.code(401).send({ message: '账号或密码不正确' })
     }
 
+    const resolvedAuth = await resolveUserAuth(user.id, true)
     const token = app.jwt.sign({
       id: user.id,
       username: user.username,
       realName: user.realName,
-      role: user.role
+      role: resolvedAuth?.role ?? user.role
     })
 
     await writeLoginLog(true, user.id, null)
     markUserLoggedInToday(user.id)
-    return { token, user: formatUser(user) }
+    return {
+      token,
+      user: formatUser(user, {
+        roles: resolvedAuth?.roles,
+        isSuperAdmin: resolvedAuth?.isSuperAdmin,
+        permissions: resolvedAuth?.permissions
+      })
+    }
   })
 
   app.get('/api/auth/me', { preHandler: [app.authenticate] }, async (request) => {
-    const user = await prisma.user.findUniqueOrThrow({
-      where: { id: request.user.id },
-      include: { yunxiaoBinding: true }
-    })
-    return { user: formatUser(user) }
+    const [user, resolvedAuth] = await Promise.all([
+      prisma.user.findUniqueOrThrow({
+        where: { id: request.user.id },
+        include: { yunxiaoBinding: true, ...USER_ROLES_INCLUDE }
+      }),
+      resolveUserAuth(request.user.id, true)
+    ])
+    return {
+      user: formatUser(user, {
+        roles: resolvedAuth?.roles,
+        isSuperAdmin: resolvedAuth?.isSuperAdmin,
+        permissions: resolvedAuth?.permissions
+      })
+    }
   })
 
   app.put('/api/auth/password', { preHandler: [app.authenticate] }, async (request, reply) => {
@@ -117,9 +135,17 @@ export async function authRoutes(app: FastifyInstance) {
     const user = await prisma.user.update({
       where: { id: request.user.id },
       data: { realName: parsed.data.realName },
-      include: { yunxiaoBinding: true }
+      include: { yunxiaoBinding: true, ...USER_ROLES_INCLUDE }
     })
+    invalidateRbacCache(request.user.id)
+    const resolvedAuth = await resolveUserAuth(request.user.id, true)
 
-    return { user: formatUser(user) }
+    return {
+      user: formatUser(user, {
+        roles: resolvedAuth?.roles,
+        isSuperAdmin: resolvedAuth?.isSuperAdmin,
+        permissions: resolvedAuth?.permissions
+      })
+    }
   })
 }

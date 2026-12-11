@@ -10,7 +10,7 @@ import { formatDateOnly } from '../../lib/formatters.js'
 import type { Prisma } from '@prisma/client'
 
 export async function analyticsRoutes(app: FastifyInstance) {
-  app.get('/api/analytics/overview', { preHandler: [app.authenticate] }, async (request) => {
+  app.get('/api/analytics/overview', { preHandler: [app.requirePermission('project:analytics:view')] }, async (request) => {
     const q = request.query as { sprintId?: string }
     const where: Prisma.WorkItemWhereInput = {}
     let selectedSprintId: number | null = null

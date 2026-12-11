@@ -59,7 +59,16 @@ const editing = shallowRef<Record<string, unknown> | null>(null)
 const loading = ref(false)
 const initialLoaded = ref(false)
 
-const canEdit = computed(() => auth.isAdmin || props.kind === 'services')
+const canEdit = computed(() => {
+  if (props.kind === 'servers') return auth.can('asset:server:manage')
+  if (props.kind === 'services') return auth.can('asset:service:manage')
+  if (props.kind === 'miniPrograms') return auth.can('asset:miniprogram:manage')
+  return auth.can('asset:cloud_account:manage')
+})
+const canDelete = computed(() => {
+  if (props.kind === 'services') return auth.can('asset:service:delete')
+  return canEdit.value
+})
 const viewMeta = computed(() => ASSET_VIEW_META[props.kind])
 
 const hasActiveFilters = computed(() =>
@@ -312,7 +321,8 @@ async function remove(row: { id: number; name?: string; entityName?: string }) {
             :edit="edit"
             :remove="remove"
             :can-edit="canEdit"
-            :is-admin="auth.isAdmin"
+            :can-delete="canDelete"
+            :is-admin="canEdit"
             :has-active-filters="hasActiveFilters"
             :reset-filters="resetFilters"
           />

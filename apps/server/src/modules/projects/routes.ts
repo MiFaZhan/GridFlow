@@ -1,5 +1,6 @@
 import type { FastifyInstance } from 'fastify'
 import { z } from 'zod'
+import { hasPermission } from '@proj-manager/shared'
 import { prisma } from '../../lib/prisma.js'
 
 const createProjectSchema = z.object({
@@ -24,8 +25,8 @@ const updateProjectSchema = z.object({
 export async function projectRoutes(app: FastifyInstance) {
   app.get('/api/projects', { preHandler: [app.authenticate] }, async (request) => {
     const query = request.query as { includeArchived?: string }
-    const isAdmin = request.user.role === 'ADMIN'
-    const includeArchived = query.includeArchived === 'true' && isAdmin
+    const canManage = hasPermission(request.user, 'system:project:manage')
+    const includeArchived = query.includeArchived === 'true' && canManage
     const projects = await prisma.project.findMany({
       where: includeArchived ? undefined : { isArchived: false },
       orderBy: [{ sortOrder: 'asc' }, { id: 'asc' }],
@@ -40,8 +41,8 @@ export async function projectRoutes(app: FastifyInstance) {
         color: p.color,
         sortOrder: p.sortOrder,
         isArchived: p.isArchived,
-        dingtalkWebhook: isAdmin ? p.dingtalkWebhook : null,
-        dingtalkSecret: isAdmin ? p.dingtalkSecret : null,
+        dingtalkWebhook: canManage ? p.dingtalkWebhook : null,
+        dingtalkSecret: canManage ? p.dingtalkSecret : null,
         workItemCount: p._count.workItems
       }))
     }
@@ -63,7 +64,7 @@ export async function projectRoutes(app: FastifyInstance) {
     return { modulesByProject: map }
   })
 
-  app.post('/api/projects', { preHandler: [app.requireAdmin] }, async (request, reply) => {
+  app.post('/api/projects', { preHandler: [app.requirePermission('system:project:manage')] }, async (request, reply) => {
     const parsed = createProjectSchema.safeParse(request.body)
     if (!parsed.success) {
       return reply.code(400).send({ message: parsed.error.issues[0]?.message || '参数有误' })
@@ -89,7 +90,7 @@ export async function projectRoutes(app: FastifyInstance) {
     return reply.code(201).send({ project })
   })
 
-  app.patch('/api/projects/:id', { preHandler: [app.requireAdmin] }, async (request, reply) => {
+  app.patch('/api/projects/:id', { preHandler: [app.requirePermission('system:project:manage')] }, async (request, reply) => {
     const id = Number((request.params as { id: string }).id)
     if (!Number.isInteger(id)) return reply.code(400).send({ message: '无效项目 ID' })
 
@@ -114,7 +115,7 @@ export async function projectRoutes(app: FastifyInstance) {
     return { project }
   })
 
-  app.delete('/api/projects/:id', { preHandler: [app.requireAdmin] }, async (request, reply) => {
+  app.delete('/api/projects/:id', { preHandler: [app.requirePermission('system:project:manage')] }, async (request, reply) => {
     const id = Number((request.params as { id: string }).id)
     if (!Number.isInteger(id)) return reply.code(400).send({ message: '无效项目 ID' })
 

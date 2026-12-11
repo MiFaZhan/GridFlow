@@ -91,13 +91,15 @@ function flashRow(itemId: number, scrollToCenter = true) {
 }
 
 // Per-row data permissions (mirrors backend rules)
+const canManageAll = computed(() => auth.can('work_item:manage_all'))
+
 function canEditItem(item: WorkItemDTO) {
   return !props.readonly && canEditWorkItem(item, auth.user)
 }
 
 function canEditOwner(item: WorkItemDTO) {
   if (!canEditItem(item)) return false
-  if (auth.isAdmin) return true
+  if (canManageAll.value) return true
   return item.createdById === auth.user?.id
 }
 
@@ -106,7 +108,7 @@ function canDeleteItem(item: WorkItemDTO) {
 }
 
 const assignableSprints = computed(() =>
-  auth.isAdmin ? workspace.sprints : workspace.sprints.filter((s) => s.status !== 'CLOSED')
+  canManageAll.value ? workspace.sprints : workspace.sprints.filter((s) => s.status !== 'CLOSED')
 )
 
 // Selection (restricted to rows the current user can edit)
@@ -131,7 +133,7 @@ const canBatchDelete = computed(() => {
 })
 
 watch(
-  () => [props.items, props.readonly, auth.user?.id, auth.user?.role] as const,
+  () => [props.items, props.readonly, auth.user?.id, auth.permissions] as const,
   () => {
     const valid = new Set(editableItems.value.map((i) => i.id))
     selectedIds.value = selectedIds.value.filter((id) => valid.has(id))
@@ -404,7 +406,7 @@ const pickerOptions = computed<PickerOption[]>(() => {
       }))
       break
     case 'owner':
-      if (auth.isAdmin) {
+      if (canManageAll.value) {
         list = [
           { value: null, label: '未分配', active: item.ownerId === null },
           ...workspace.users.map((u) => ({
@@ -456,7 +458,7 @@ const pickerOptions = computed<PickerOption[]>(() => {
 const showPickerSearch = computed(
   () =>
     pickerState.kind === 'project' ||
-    (pickerState.kind === 'owner' && auth.isAdmin) ||
+    (pickerState.kind === 'owner' && canManageAll.value) ||
     pickerState.kind === 'sprint'
 )
 
@@ -819,7 +821,7 @@ async function openDraftRow(
   draft.type = 'REQ'
   draft.description = ''
   draft.priority = 'P1'
-  draft.ownerId = auth.isAdmin ? null : (auth.user?.id ?? null)
+  draft.ownerId = canManageAll.value ? null : (auth.user?.id ?? null)
   draft.sprintId = props.defaultSprintId ?? null
   draft.status = props.defaultSprintId ? 'NOT_STARTED' : 'UNSCHEDULED'
   draft.remark = ''
@@ -1202,6 +1204,19 @@ defineExpose({
                     clickable
                     @click="emit('open-detail', row.item)"
                   />
+                  <button
+                    v-if="row.item.feedbackRefs && row.item.feedbackRefs.length > 0"
+                    type="button"
+                    class="fb-origin-badge font-mono-code"
+                    :title="
+                      row.item.feedbackRefs
+                        .map((f) => `${f.boardName} ${f.displayCode}（${f.reporterName || '客户'}）`)
+                        .join('、')
+                    "
+                    @click="emit('open-detail', row.item)"
+                  >
+                    客·{{ row.item.feedbackRefs[0].displayCode }}{{ row.item.feedbackRefs.length > 1 ? `+${row.item.feedbackRefs.length - 1}` : '' }}
+                  </button>
                 </div>
               </td>
 
@@ -1541,7 +1556,7 @@ defineExpose({
         </el-dropdown>
 
         <el-dropdown
-          v-if="auth.isAdmin"
+          v-if="canManageAll"
           @command="(uid: number | null) => applyBatchUpdate({ ownerId: uid }, '已批量分配负责人')"
         >
           <el-button size="small" :loading="batchLoading">批量派人</el-button>
@@ -2375,5 +2390,23 @@ defineExpose({
 
 .grid-container.density-compact .quick-add-footer {
   padding: 5px 0;
+}
+
+.fb-origin-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 0 5px;
+  border-radius: 4px;
+  border: 1px solid #bfdbfe;
+  background: #eff6ff;
+  color: #1d4ed8;
+  font-size: 10px;
+  line-height: 15px;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.fb-origin-badge:hover {
+  background: #dbeafe;
 }
 </style>

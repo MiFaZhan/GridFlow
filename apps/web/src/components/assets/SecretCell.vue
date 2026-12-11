@@ -105,7 +105,11 @@ async function reveal(action: 'VIEW' | 'COPY') {
 <template>
   <span v-if="!mask" class="secret-empty">未录入</span>
 
-  <span v-else-if="!auth.isAdmin" class="secret-locked" title="凭据已加密存储，仅管理员可查看或复制">
+  <span
+    v-else-if="!auth.can('asset:secret:reveal')"
+    class="secret-locked"
+    title="凭据已加密存储，需具备「查看/复制加密凭据明文」权限方可查看"
+  >
     <el-icon :size="11"><Lock /></el-icon>
     <span class="font-mono-code">••••••••</span>
   </span>

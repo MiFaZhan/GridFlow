@@ -21,6 +21,7 @@ import {
   type DomainNsCheckResultDTO
 } from '@proj-manager/shared'
 import { assetApi } from '@/api'
+import { useAuthStore } from '@/stores/auth'
 import CopyValue from './CopyValue.vue'
 import DnsRecordDialog from './DnsRecordDialog.vue'
 import { DOMAIN_SOURCE_META, ENV_META, getDnsTypeMeta, getSubjectPalette } from './ui'
@@ -60,17 +61,23 @@ const dialogVisible = ref(false)
 const editingRecord = ref<DnsRecordDTO | null>(null)
 const mutatingId = ref<string | null>(null)
 
+const auth = useAuthStore()
+const canManageDns = computed(() => auth.can('asset:dns:manage'))
+
 const subjectName = computed(() => currentDomain.value.cloudAccount?.entityName || '手工登记')
 const subjectPalette = computed(() =>
   getSubjectPalette(currentDomain.value.cloudAccountId, subjectName.value)
 )
-const isReadOnly = computed(() => currentDomain.value.effectiveReadOnly)
+const isReadOnly = computed(() => currentDomain.value.effectiveReadOnly || !canManageDns.value)
 const readOnlyReason = computed(() => {
+  if (!canManageDns.value) {
+    return '当前账号仅具备域名与解析查看权，如需新增、修改或启停线上 DNS 解析，请联系管理员授予「操作阿里云 DNS 解析」权限'
+  }
   if (currentDomain.value.cloudAccount?.apiDnsReadOnly) {
-    return `所属主体「${subjectName.value}」已开启主体级 DNS 只读保护锁，如需修改请先由管理员在「云账号」页解锁`
+    return `所属主体「${subjectName.value}」已开启主体级 DNS 只读保护锁，如需修改请先由具备云账号管理权限者解锁`
   }
   if (currentDomain.value.isReadOnly) {
-    return `当前域名 ${currentDomain.value.domainName} 已开启单域名只读保护锁，如需修改请先由管理员解锁`
+    return `当前域名 ${currentDomain.value.domainName} 已开启单域名只读保护锁，如需修改请先由具备域名管理权限者解锁`
   }
   return ''
 })
@@ -238,15 +245,18 @@ watch(
 
 onMounted(async () => {
   void runNsCheck(false)
-  await Promise.all([
-    fetchRecords(),
-    assetApi
-      .list('servers')
-      .then((list) => {
-        servers.value = list.filter((s) => s.status !== 'DEPRECATED')
-      })
-      .catch(() => {})
-  ])
+  const tasks: Array<Promise<unknown>> = [fetchRecords()]
+  if (auth.can('asset:server:view')) {
+    tasks.push(
+      assetApi
+        .list('servers')
+        .then((list) => {
+          servers.value = list.filter((s) => s.status !== 'DEPRECATED')
+        })
+        .catch(() => {})
+    )
+  }
+  await Promise.all(tasks)
 })
 </script>
 

@@ -146,11 +146,11 @@ function jumpToServicesLedger(hostIp: string) {
     kind="servers"
     footer-hint="点击服务器名称或「部署服务」数量可查看并维护宿主机上的服务与端口 · 密码经 AES-256 加密托管"
   >
-    <template #table="{ rows, edit, remove, isAdmin, hasActiveFilters, resetFilters }">
+    <template #table="{ rows, edit, remove, canEdit, hasActiveFilters, resetFilters }">
       <table
         class="pm-grid-table pm-table-sticky-left"
-        :class="{ 'pm-table-sticky-right': isAdmin }"
-        :style="{ minWidth: isAdmin ? '1050px' : '952px' }"
+        :class="{ 'pm-table-sticky-right': canEdit }"
+        :style="{ minWidth: canEdit ? '1050px' : '952px' }"
       >
         <colgroup>
           <col style="width: 180px" />
@@ -159,7 +159,7 @@ function jumpToServicesLedger(hostIp: string) {
           <col style="width: 192px" />
           <col style="width: 176px" />
           <col style="width: 82px" />
-          <col v-if="isAdmin" style="width: 98px" />
+          <col v-if="canEdit" style="width: 98px" />
         </colgroup>
 
         <thead>
@@ -170,13 +170,13 @@ function jumpToServicesLedger(hostIp: string) {
             <th>SSH 凭据</th>
             <th>运维面板</th>
             <th style="text-align: center">部署服务</th>
-            <th v-if="isAdmin" style="text-align: right">操作</th>
+            <th v-if="canEdit" style="text-align: right">操作</th>
           </tr>
         </thead>
 
         <tbody>
           <tr v-if="rows.length === 0">
-            <td :colspan="isAdmin ? 7 : 6" class="asset-empty-td">
+            <td :colspan="canEdit ? 7 : 6" class="asset-empty-td">
               <div class="text-sm font-medium text-slate-600">
                 {{ hasActiveFilters ? '当前筛选条件下没有匹配的服务器' : '暂无服务器记录' }}
               </div>
@@ -184,7 +184,7 @@ function jumpToServicesLedger(hostIp: string) {
                 <el-button v-if="hasActiveFilters" size="small" link type="primary" @click="resetFilters">
                   重置筛选条件
                 </el-button>
-                <el-button v-else-if="isAdmin" size="small" type="primary" @click="edit()">
+                <el-button v-else-if="canEdit" size="small" type="primary" @click="edit()">
                   新增第一台服务器
                 </el-button>
               </div>
@@ -364,7 +364,7 @@ function jumpToServicesLedger(hostIp: string) {
             </td>
 
             <!-- Actions -->
-            <td v-if="isAdmin" class="pm-grid-cell" style="text-align: right">
+            <td v-if="canEdit" class="pm-grid-cell" style="text-align: right">
               <div class="asset-action-group">
                 <el-button link type="primary" size="small" @click="edit(row)">编辑</el-button>
                 <el-button link type="danger" size="small" @click="remove(row)">删除</el-button>
@@ -428,7 +428,7 @@ function jumpToServicesLedger(hostIp: string) {
             {{ copiedSshId === displayServer.id ? '已复制 SSH' : '复制 SSH 命令' }}
           </el-button>
           <el-button
-            v-if="auth.isAdmin"
+            v-if="auth.can('asset:server:manage')"
             size="small"
             type="primary"
             plain
@@ -535,6 +535,7 @@ function jumpToServicesLedger(hostIp: string) {
           </div>
           <div class="detail-sec-actions">
             <el-button
+              v-if="auth.can('asset:service:view')"
               size="small"
               link
               type="primary"
@@ -543,7 +544,13 @@ function jumpToServicesLedger(hostIp: string) {
               <span>在服务台账中查看</span>
               <el-icon class="ml-0.5" :size="12"><TopRight /></el-icon>
             </el-button>
-            <el-button size="small" type="primary" :icon="Plus" @click="openCreateService">
+            <el-button
+              v-if="auth.can('asset:service:manage')"
+              size="small"
+              type="primary"
+              :icon="Plus"
+              @click="openCreateService"
+            >
               新增服务
             </el-button>
           </div>
@@ -577,7 +584,7 @@ function jumpToServicesLedger(hostIp: string) {
               <tr v-if="detail.services.length === 0">
                 <td colspan="6" class="asset-empty-td" style="padding: 36px 16px">
                   <div class="text-xs text-slate-500">该服务器暂未登记后端服务端口</div>
-                  <div class="mt-2.5">
+                  <div v-if="auth.can('asset:service:manage')" class="mt-2.5">
                     <el-button size="small" type="primary" :icon="Plus" @click="openCreateService">
                       为当前主机登记服务
                     </el-button>
@@ -623,11 +630,17 @@ function jumpToServicesLedger(hostIp: string) {
                 </td>
                 <td class="pm-grid-cell" style="text-align: right">
                   <div class="asset-action-group">
-                    <el-button link type="primary" size="small" @click="openEditService(svc)">
+                    <el-button
+                      v-if="auth.can('asset:service:manage')"
+                      link
+                      type="primary"
+                      size="small"
+                      @click="openEditService(svc)"
+                    >
                       编辑
                     </el-button>
                     <el-button
-                      v-if="auth.isAdmin"
+                      v-if="auth.can('asset:service:delete')"
                       link
                       type="danger"
                       size="small"

@@ -148,11 +148,20 @@ async function handleDownload(mode: 'masked' | 'full') {
 
         <span class="actions-sep" />
 
-        <el-button v-if="auth.isAdmin && kind !== 'domains'" size="small" :icon="Upload" @click="importing = true">
+        <el-button
+          v-if="auth.can('asset:import') && kind !== 'domains'"
+          size="small"
+          :icon="Upload"
+          @click="importing = true"
+        >
           导入 Excel
         </el-button>
 
-        <el-dropdown v-if="auth.isAdmin" trigger="click" @command="handleDownload">
+        <el-dropdown
+          v-if="auth.can('asset:export_full')"
+          trigger="click"
+          @command="handleDownload"
+        >
           <el-button size="small" :icon="Download" :loading="downloading">
             <span>导出</span>
             <el-icon class="ml-1" :size="12"><ArrowDown /></el-icon>
@@ -165,7 +174,7 @@ async function handleDownload(mode: 'masked' | 'full') {
           </template>
         </el-dropdown>
         <el-button
-          v-else
+          v-else-if="auth.can('asset:export')"
           size="small"
           :icon="Download"
           :loading="downloading"
@@ -174,7 +183,7 @@ async function handleDownload(mode: 'masked' | 'full') {
           导出脱敏版
         </el-button>
 
-        <el-button v-if="auth.isAdmin" size="small" :icon="Document" @click="audit = true">
+        <el-button v-if="auth.can('asset:audit:view')" size="small" :icon="Document" @click="audit = true">
           审计日志
         </el-button>
 

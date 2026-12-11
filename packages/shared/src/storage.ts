@@ -14,6 +14,36 @@ export interface HuaweiObsConfigDTO {
   secretKeyMask: string | null
 }
 
+export interface StorageObsConfigItemDTO extends HuaweiObsConfigDTO {
+  id: number
+  name: string
+  provider: string
+  isPrimary: boolean
+  lastTestAt: string | null
+  lastTestOk: boolean | null
+  lastTestMessage: string | null
+  remark: string | null
+  createdAt: string
+  updatedAt: string
+}
+
+export interface StorageObsConfigUpsertPayload {
+  name: string
+  provider?: string
+  enabled?: boolean
+  isPrimary?: boolean
+  endpoint: string
+  bucket: string
+  pathPrefix?: string
+  customDomain?: string
+  acl?: HuaweiObsAcl
+  accessMode?: HuaweiObsAccessMode
+  accessKeyId?: string | null
+  secretAccessKey?: string | null
+  clearKeys?: boolean
+  remark?: string | null
+}
+
 export interface HuaweiObsConfigUpdatePayload {
   enabled: boolean
   endpoint: string

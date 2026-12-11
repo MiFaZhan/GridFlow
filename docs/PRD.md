@@ -164,10 +164,14 @@ flowchart LR
     G1 --> M5["迭代统计 /analytics"]
     G2 --> D1["代码管理 /code-repos (云效 Codeup)"]
     G2 --> D2["服务部署 /deployments (云效 Flow)"]
-    G3 --> S0["基础管理 /settings"]
+    G3 --> S1["项目与客户线 /system/projects"]
+    G3 --> S2["团队成员 /system/users"]
+    G3 --> S3["云效企业配置 /system/yunxiao"]
+    G3 --> S4["对象存储 /system/storage"]
+    G3 --> S5["登录日志 /system/login-logs"]
+    G3 --> S6["个人设置 /system/profile"]
     M1 --> V1["类Excel表格 | 状态看板 | 成员负载 | 结转/导出"]
     M2 --> V2["类Excel表格 | 批量排期 | Excel一键导入"]
-    S0 --> S1["项目/客户线管理 | 成员与账号 | 云效企业配置 | 个人设置"]
 ```
 
 - **视觉与交互风格**：清爽、高信息密度、低视觉噪音的现代研发工具风格（对标 Linear / 飞书多维表格），宽屏优先（最大化给类在线表格留出横向空间，侧边栏支持一键收起为图标窄栏）。

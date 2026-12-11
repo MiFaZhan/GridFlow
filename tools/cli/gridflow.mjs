@@ -47,6 +47,7 @@ const HELP = `gridflow —— GridFlow 命令行
 
 参数：
   --json        输出原始 JSON
+  --json-body   写操作直接传 JSON 字符串或 @文件路径（用于批量建单、改配置等嵌套结构）
   --base <url>  临时指定服务地址
   -h, --help    帮助
 
@@ -94,6 +95,11 @@ function parseArgs(argv) {
     }
   }
   return { positional, flags }
+}
+
+function readJsonBody(value) {
+  const text = value.startsWith('@') ? fs.readFileSync(value.slice(1), 'utf8') : value
+  return JSON.parse(text)
 }
 
 function normalizeParams(flags) {
@@ -336,7 +342,8 @@ async function main() {
     process.exit(2)
   }
   const action = second || 'list'
-  const { data } = await callWithFallback(baseList, token, first, action, normalizeParams(flags))
+  const rawParams = flags['json-body'] ? readJsonBody(String(flags['json-body'])) : normalizeParams(flags)
+  const { data } = await callWithFallback(baseList, token, first, action, rawParams)
 
   if (asJson) return console.log(JSON.stringify(data, null, 2))
   if (Array.isArray(data?.items)) {

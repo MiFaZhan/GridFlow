@@ -7,6 +7,7 @@ import dayjs from 'dayjs'
 import type { AssetCloudAccountDTO } from '@proj-manager/shared'
 import { assetApi } from '@/api'
 import { useAssetsStore } from '@/stores/assets'
+import { useAuthStore } from '@/stores/auth'
 import AssetList from '@/components/assets/AssetList.vue'
 import CloudAccountApiDialog from '@/components/assets/CloudAccountApiDialog.vue'
 import CopyValue from '@/components/assets/CopyValue.vue'
@@ -15,6 +16,7 @@ import { extractHostLabel, getProviderMeta } from '@/components/assets/ui'
 
 const router = useRouter()
 const assets = useAssetsStore()
+const auth = useAuthStore()
 
 const apiConfigAccount = ref<AssetCloudAccountDTO | null>(null)
 const syncingAccountId = ref<number | null>(null)
@@ -48,8 +50,12 @@ function jumpToDomains(cloudAccountId: number) {
     kind="cloudAccounts"
     footer-hint="最高密级资产 · 仅管理员可见，所有控制台密码采用 AES-256-GCM 加密存储并全程审计访问"
   >
-    <template #table="{ rows, edit, remove, hasActiveFilters, resetFilters }">
-      <table class="pm-grid-table pm-table-sticky-left pm-table-sticky-right" style="min-width: 1320px">
+    <template #table="{ rows, edit, remove, canEdit, hasActiveFilters, resetFilters }">
+      <table
+        class="pm-grid-table pm-table-sticky-left"
+        :class="{ 'pm-table-sticky-right': canEdit }"
+        :style="{ minWidth: canEdit ? '1320px' : '1224px' }"
+      >
         <colgroup>
           <col style="width: 90px" />
           <col style="width: 196px" />
@@ -59,7 +65,7 @@ function jumpToDomains(cloudAccountId: number) {
           <col style="width: 212px" />
           <col style="width: 136px" />
           <col style="width: 68px" />
-          <col style="width: 96px" />
+          <col v-if="canEdit" style="width: 96px" />
         </colgroup>
 
         <thead>
@@ -72,13 +78,13 @@ function jumpToDomains(cloudAccountId: number) {
             <th>阿里云 OpenAPI / 域名</th>
             <th>关联手机 / 邮箱</th>
             <th style="text-align: center">主机</th>
-            <th style="text-align: right">操作</th>
+            <th v-if="canEdit" style="text-align: right">操作</th>
           </tr>
         </thead>
 
         <tbody>
           <tr v-if="rows.length === 0">
-            <td colspan="9" class="asset-empty-td">
+            <td :colspan="canEdit ? 9 : 8" class="asset-empty-td">
               <div class="text-sm font-medium text-slate-600">
                 {{ hasActiveFilters ? '当前筛选条件下没有匹配的云账号' : '暂无云账号记录' }}
               </div>
@@ -86,7 +92,7 @@ function jumpToDomains(cloudAccountId: number) {
                 <el-button v-if="hasActiveFilters" size="small" link type="primary" @click="resetFilters">
                   重置筛选条件
                 </el-button>
-                <el-button v-else size="small" type="primary" @click="edit()">新增第一个云账号</el-button>
+                <el-button v-else-if="canEdit" size="small" type="primary" @click="edit()">新增第一个云账号</el-button>
               </div>
             </td>
           </tr>
@@ -190,7 +196,7 @@ function jumpToDomains(cloudAccountId: number) {
                     <span>只读锁</span>
                   </span>
                   <button
-                    v-if="row.domainCount > 0"
+                    v-if="row.domainCount > 0 && auth.can('asset:domain:view')"
                     type="button"
                     class="domain-count-link font-mono-code"
                     title="点击查看该主体下的域名列表"
@@ -199,8 +205,9 @@ function jumpToDomains(cloudAccountId: number) {
                     {{ row.domainCount }} 域名
                   </button>
                 </div>
-                <div class="api-cell-actions">
+                <div v-if="canEdit || auth.can('asset:domain:manage')" class="api-cell-actions">
                   <el-button
+                    v-if="canEdit"
                     link
                     type="primary"
                     size="small"
@@ -210,7 +217,7 @@ function jumpToDomains(cloudAccountId: number) {
                     {{ row.hasApiKey ? '配置 API' : '接入 API' }}
                   </el-button>
                   <el-button
-                    v-if="row.apiEnabled"
+                    v-if="row.apiEnabled && auth.can('asset:domain:manage')"
                     link
                     type="primary"
                     size="small"
@@ -253,7 +260,7 @@ function jumpToDomains(cloudAccountId: number) {
             </td>
 
             <!-- Actions -->
-            <td class="pm-grid-cell" style="text-align: right">
+            <td v-if="canEdit" class="pm-grid-cell" style="text-align: right">
               <div class="asset-action-group">
                 <el-button link type="primary" size="small" @click="edit(row)">编辑</el-button>
                 <el-button link type="danger" size="small" @click="remove(row)">删除</el-button>

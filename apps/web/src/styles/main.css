@@ -296,6 +296,7 @@ body,
 
 /* Harmonize Element Plus overlays & tables with OKLCH workbench chrome */
 .el-dialog {
+  background: var(--surface-card);
   border: 1px solid var(--border-subtle);
   box-shadow:
     0 20px 48px oklch(0.18 0.03 255 / 0.14),

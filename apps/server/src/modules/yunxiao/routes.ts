@@ -1,6 +1,10 @@
 import type { FastifyInstance, FastifyReply } from 'fastify'
 import { z } from 'zod'
-import type { YunxiaoEnterpriseConfigDTO } from '@proj-manager/shared'
+import type {
+  YunxiaoEnterpriseConfigDTO,
+  YunxiaoEnterpriseConfigItemDTO
+} from '@proj-manager/shared'
+import type { YunxiaoEnterpriseConfig } from '@prisma/client'
 import { env } from '../../config/env.js'
 import { decryptSecret, encryptSecret, maskToken } from '../../lib/crypto.js'
 import { formatYunxiaoBinding } from '../../lib/formatters.js'
@@ -42,6 +46,21 @@ const updateConfigSchema = z.object({
   defaultOrgName: z.string().trim().max(128).optional().default('')
 })
 
+const createYunxiaoConfigSchema = z.object({
+  name: z.string().trim().min(1, '请输入配置名称').max(100),
+  apiBaseUrl: z
+    .string()
+    .trim()
+    .url('请输入合法的 https:// OpenAPI 接入点域名')
+    .refine((u) => u.startsWith('https://') || u.startsWith('http://'), '域名需以 http:// 或 https:// 开头'),
+  defaultOrgId: z.string().trim().min(4, '请输入云效组织 ID').max(64),
+  defaultOrgName: z.string().trim().max(128).optional().default(''),
+  isPrimary: z.boolean().optional(),
+  remark: z.string().trim().max(1000).nullish()
+})
+
+const patchYunxiaoConfigSchema = createYunxiaoConfigSchema.partial()
+
 const verifyBindingSchema = z.object({
   token: z.string().trim().min(8, '请输入完整的云效个人访问令牌（PAT）').max(512)
 })
@@ -60,19 +79,101 @@ const triggerPipelineSchema = z.object({
   comment: z.string().max(300).optional()
 })
 
-export async function getEnterpriseConfig(): Promise<YunxiaoEnterpriseConfigDTO> {
-  const rows = await prisma.systemSetting.findMany({
-    where: {
-      key: {
-        in: [SETTING_KEYS.API_BASE_URL, SETTING_KEYS.DEFAULT_ORG_ID, SETTING_KEYS.DEFAULT_ORG_NAME]
+let yunxiaoMigratePromise: Promise<void> | null = null
+
+async function ensureMigratedYunxiaoConfigs(): Promise<void> {
+  if (!yunxiaoMigratePromise) {
+    yunxiaoMigratePromise = (async () => {
+      const count = await prisma.yunxiaoEnterpriseConfig.count()
+      if (count > 0) return
+
+      const rows = await prisma.systemSetting.findMany({
+        where: {
+          key: {
+            in: [SETTING_KEYS.API_BASE_URL, SETTING_KEYS.DEFAULT_ORG_ID, SETTING_KEYS.DEFAULT_ORG_NAME]
+          }
+        }
+      })
+      const map = new Map(rows.map((r) => [r.key, r.value]))
+      const defaultOrgId = (map.get(SETTING_KEYS.DEFAULT_ORG_ID) || env.YUNXIAO_DEFAULT_ORG_ID || '').trim()
+      const apiBaseUrl = (map.get(SETTING_KEYS.API_BASE_URL) || env.YUNXIAO_API_BASE_URL || 'https://openapi-rdc.aliyuncs.com')
+        .trim()
+        .replace(/\/+$/, '')
+      const defaultOrgName = (map.get(SETTING_KEYS.DEFAULT_ORG_NAME) || env.YUNXIAO_DEFAULT_ORG_NAME || '').trim()
+
+      if (defaultOrgId) {
+        await prisma.yunxiaoEnterpriseConfig.create({
+          data: {
+            name: defaultOrgName || '默认企业配置',
+            apiBaseUrl,
+            defaultOrgId,
+            defaultOrgName,
+            isPrimary: true,
+            remark: '由历史基础配置自动迁移'
+          }
+        })
       }
-    }
-  })
-  const map = new Map(rows.map((r) => [r.key, r.value]))
+    })().catch((err) => {
+      yunxiaoMigratePromise = null
+      throw err
+    })
+  }
+  await yunxiaoMigratePromise
+}
+
+function formatYunxiaoConfigItem(
+  row: YunxiaoEnterpriseConfig,
+  boundUserCount = 0
+): YunxiaoEnterpriseConfigItemDTO {
   return {
-    apiBaseUrl: map.get(SETTING_KEYS.API_BASE_URL) || env.YUNXIAO_API_BASE_URL,
-    defaultOrgId: map.get(SETTING_KEYS.DEFAULT_ORG_ID) || env.YUNXIAO_DEFAULT_ORG_ID,
-    defaultOrgName: map.get(SETTING_KEYS.DEFAULT_ORG_NAME) || env.YUNXIAO_DEFAULT_ORG_NAME
+    id: row.id,
+    name: row.name,
+    apiBaseUrl: row.apiBaseUrl,
+    defaultOrgId: row.defaultOrgId,
+    defaultOrgName: row.defaultOrgName,
+    isPrimary: row.isPrimary,
+    remark: row.remark,
+    boundUserCount,
+    createdAt: row.createdAt.toISOString(),
+    updatedAt: row.updatedAt.toISOString()
+  }
+}
+
+async function getBoundUserCountMap(): Promise<Map<string, number>> {
+  const bindings = await prisma.userYunxiaoBinding.findMany({
+    where: { user: { isActive: true } },
+    select: { orgId: true }
+  })
+  const counts = new Map<string, number>()
+  for (const b of bindings) {
+    counts.set(b.orgId, (counts.get(b.orgId) ?? 0) + 1)
+  }
+  return counts
+}
+
+export async function getEnterpriseConfig(): Promise<YunxiaoEnterpriseConfigDTO> {
+  await ensureMigratedYunxiaoConfigs()
+  const primary =
+    (await prisma.yunxiaoEnterpriseConfig.findFirst({
+      where: { isPrimary: true },
+      orderBy: { id: 'asc' }
+    })) ??
+    (await prisma.yunxiaoEnterpriseConfig.findFirst({
+      orderBy: { id: 'asc' }
+    }))
+
+  if (primary) {
+    return {
+      apiBaseUrl: primary.apiBaseUrl,
+      defaultOrgId: primary.defaultOrgId,
+      defaultOrgName: primary.defaultOrgName
+    }
+  }
+
+  return {
+    apiBaseUrl: env.YUNXIAO_API_BASE_URL,
+    defaultOrgId: env.YUNXIAO_DEFAULT_ORG_ID,
+    defaultOrgName: env.YUNXIAO_DEFAULT_ORG_NAME
   }
 }
 
@@ -267,32 +368,38 @@ export async function yunxiaoRoutes(app: FastifyInstance) {
     }
   })
 
-  app.put('/api/yunxiao/config', { preHandler: [app.requireAdmin] }, async (request, reply) => {
+  // Legacy singleton update (maps to primary config for backward compatibility)
+  app.put('/api/yunxiao/config', { preHandler: [app.requirePermission('system:yunxiao:manage')] }, async (request, reply) => {
     const parsed = updateConfigSchema.safeParse(request.body)
     if (!parsed.success) {
       return reply.code(400).send({ message: parsed.error.issues[0]?.message || '参数有误' })
     }
 
+    await ensureMigratedYunxiaoConfigs()
     const { apiBaseUrl, defaultOrgId, defaultOrgName } = parsed.data
     const normalizedBase = apiBaseUrl.replace(/\/+$/, '')
 
-    await prisma.$transaction([
-      prisma.systemSetting.upsert({
-        where: { key: SETTING_KEYS.API_BASE_URL },
-        create: { key: SETTING_KEYS.API_BASE_URL, value: normalizedBase },
-        update: { value: normalizedBase }
-      }),
-      prisma.systemSetting.upsert({
-        where: { key: SETTING_KEYS.DEFAULT_ORG_ID },
-        create: { key: SETTING_KEYS.DEFAULT_ORG_ID, value: defaultOrgId },
-        update: { value: defaultOrgId }
-      }),
-      prisma.systemSetting.upsert({
-        where: { key: SETTING_KEYS.DEFAULT_ORG_NAME },
-        create: { key: SETTING_KEYS.DEFAULT_ORG_NAME, value: defaultOrgName },
-        update: { value: defaultOrgName }
+    const primary = await prisma.yunxiaoEnterpriseConfig.findFirst({
+      where: { isPrimary: true },
+      orderBy: { id: 'asc' }
+    })
+
+    if (primary) {
+      await prisma.yunxiaoEnterpriseConfig.update({
+        where: { id: primary.id },
+        data: { apiBaseUrl: normalizedBase, defaultOrgId, defaultOrgName }
       })
-    ])
+    } else {
+      await prisma.yunxiaoEnterpriseConfig.create({
+        data: {
+          name: defaultOrgName || '默认企业配置',
+          apiBaseUrl: normalizedBase,
+          defaultOrgId,
+          defaultOrgName,
+          isPrimary: true
+        }
+      })
+    }
 
     return {
       config: {
@@ -301,6 +408,144 @@ export async function yunxiaoRoutes(app: FastifyInstance) {
         defaultOrgName
       }
     }
+  })
+
+  // Multi-config list (Admin)
+  app.get('/api/yunxiao/configs', { preHandler: [app.requirePermission('system:yunxiao:manage')] }, async () => {
+    await ensureMigratedYunxiaoConfigs()
+    const [rows, countMap] = await Promise.all([
+      prisma.yunxiaoEnterpriseConfig.findMany({
+        orderBy: [{ isPrimary: 'desc' }, { updatedAt: 'desc' }, { id: 'asc' }]
+      }),
+      getBoundUserCountMap()
+    ])
+    return {
+      items: rows.map((row) => formatYunxiaoConfigItem(row, countMap.get(row.defaultOrgId) ?? 0))
+    }
+  })
+
+  // Create Yunxiao enterprise config (Admin)
+  app.post('/api/yunxiao/configs', { preHandler: [app.requirePermission('system:yunxiao:manage')] }, async (request, reply) => {
+    const parsed = createYunxiaoConfigSchema.safeParse(request.body)
+    if (!parsed.success) {
+      return reply.code(400).send({ message: parsed.error.issues[0]?.message || '配置参数有误' })
+    }
+
+    await ensureMigratedYunxiaoConfigs()
+    const d = parsed.data
+    const normalizedBase = d.apiBaseUrl.replace(/\/+$/, '')
+
+    const created = await prisma.$transaction(async (tx) => {
+      const existingCount = await tx.yunxiaoEnterpriseConfig.count()
+      const shouldBePrimary = existingCount === 0 || Boolean(d.isPrimary)
+      if (shouldBePrimary) {
+        await tx.yunxiaoEnterpriseConfig.updateMany({
+          where: { isPrimary: true },
+          data: { isPrimary: false }
+        })
+      }
+      return tx.yunxiaoEnterpriseConfig.create({
+        data: {
+          name: d.name,
+          apiBaseUrl: normalizedBase,
+          defaultOrgId: d.defaultOrgId,
+          defaultOrgName: d.defaultOrgName || '',
+          isPrimary: shouldBePrimary,
+          remark: d.remark?.trim() || null
+        }
+      })
+    })
+
+    const countMap = await getBoundUserCountMap()
+    return reply.code(201).send({
+      item: formatYunxiaoConfigItem(created, countMap.get(created.defaultOrgId) ?? 0)
+    })
+  })
+
+  // Update Yunxiao enterprise config (Admin)
+  app.patch('/api/yunxiao/configs/:id', { preHandler: [app.requirePermission('system:yunxiao:manage')] }, async (request, reply) => {
+    const id = Number((request.params as { id: string }).id)
+    if (!Number.isInteger(id)) return reply.code(400).send({ message: '无效配置 ID' })
+
+    const parsed = patchYunxiaoConfigSchema.safeParse(request.body)
+    if (!parsed.success) {
+      return reply.code(400).send({ message: parsed.error.issues[0]?.message || '配置参数有误' })
+    }
+
+    const existing = await prisma.yunxiaoEnterpriseConfig.findUnique({ where: { id } })
+    if (!existing) return reply.code(404).send({ message: '云效企业配置不存在' })
+
+    const d = parsed.data
+    if (existing.isPrimary && d.isPrimary === false) {
+      return reply.code(400).send({ message: '请直接在列表中将其他配置设为「主配置」，不可直接取消当前主配置' })
+    }
+
+    const updated = await prisma.$transaction(async (tx) => {
+      if (d.isPrimary === true && !existing.isPrimary) {
+        await tx.yunxiaoEnterpriseConfig.updateMany({
+          where: { isPrimary: true },
+          data: { isPrimary: false }
+        })
+      }
+      return tx.yunxiaoEnterpriseConfig.update({
+        where: { id },
+        data: {
+          ...(d.name !== undefined ? { name: d.name } : {}),
+          ...(d.apiBaseUrl !== undefined ? { apiBaseUrl: d.apiBaseUrl.replace(/\/+$/, '') } : {}),
+          ...(d.defaultOrgId !== undefined ? { defaultOrgId: d.defaultOrgId } : {}),
+          ...(d.defaultOrgName !== undefined ? { defaultOrgName: d.defaultOrgName } : {}),
+          ...(d.isPrimary !== undefined ? { isPrimary: d.isPrimary } : {}),
+          ...(d.remark !== undefined ? { remark: d.remark?.trim() || null } : {})
+        }
+      })
+    })
+
+    const countMap = await getBoundUserCountMap()
+    return {
+      item: formatYunxiaoConfigItem(updated, countMap.get(updated.defaultOrgId) ?? 0)
+    }
+  })
+
+  // Set Primary Yunxiao enterprise config (Admin)
+  app.post('/api/yunxiao/configs/:id/set-primary', { preHandler: [app.requirePermission('system:yunxiao:manage')] }, async (request, reply) => {
+    const id = Number((request.params as { id: string }).id)
+    if (!Number.isInteger(id)) return reply.code(400).send({ message: '无效配置 ID' })
+
+    const existing = await prisma.yunxiaoEnterpriseConfig.findUnique({ where: { id } })
+    if (!existing) return reply.code(404).send({ message: '云效企业配置不存在' })
+
+    const updated = await prisma.$transaction(async (tx) => {
+      await tx.yunxiaoEnterpriseConfig.updateMany({
+        where: { isPrimary: true },
+        data: { isPrimary: false }
+      })
+      return tx.yunxiaoEnterpriseConfig.update({
+        where: { id },
+        data: { isPrimary: true }
+      })
+    })
+
+    const countMap = await getBoundUserCountMap()
+    return {
+      item: formatYunxiaoConfigItem(updated, countMap.get(updated.defaultOrgId) ?? 0)
+    }
+  })
+
+  // Delete Yunxiao enterprise config (Admin)
+  app.delete('/api/yunxiao/configs/:id', { preHandler: [app.requirePermission('system:yunxiao:manage')] }, async (request, reply) => {
+    const id = Number((request.params as { id: string }).id)
+    if (!Number.isInteger(id)) return reply.code(400).send({ message: '无效配置 ID' })
+
+    const existing = await prisma.yunxiaoEnterpriseConfig.findUnique({ where: { id } })
+    if (!existing) return reply.code(404).send({ message: '云效企业配置不存在' })
+
+    const totalCount = await prisma.yunxiaoEnterpriseConfig.count()
+    if (existing.isPrimary && totalCount > 1) {
+      return reply.code(400).send({ message: '该配置当前为主配置，请先将其他配置设为主配置后再删除' })
+    }
+
+    await prisma.yunxiaoEnterpriseConfig.delete({ where: { id } })
+    return { message: '云效企业配置已删除' }
   })
 
   // Verify PAT before saving
@@ -356,7 +601,7 @@ export async function yunxiaoRoutes(app: FastifyInstance) {
   })
 
   // Admin: bind/update a specific team member's Yunxiao PAT
-  app.put('/api/yunxiao/users/:userId/binding', { preHandler: [app.requireAdmin] }, async (request, reply) => {
+  app.put('/api/yunxiao/users/:userId/binding', { preHandler: [app.requirePermission('system:user:manage')] }, async (request, reply) => {
     const targetUserId = Number((request.params as { userId: string }).userId)
     if (!Number.isInteger(targetUserId)) {
       return reply.code(400).send({ message: '无效的用户 ID' })
@@ -378,7 +623,7 @@ export async function yunxiaoRoutes(app: FastifyInstance) {
   })
 
   // Admin: unbind a specific team member
-  app.delete('/api/yunxiao/users/:userId/binding', { preHandler: [app.requireAdmin] }, async (request, reply) => {
+  app.delete('/api/yunxiao/users/:userId/binding', { preHandler: [app.requirePermission('system:user:manage')] }, async (request, reply) => {
     const targetUserId = Number((request.params as { userId: string }).userId)
     if (!Number.isInteger(targetUserId)) {
       return reply.code(400).send({ message: '无效的用户 ID' })
@@ -389,7 +634,7 @@ export async function yunxiaoRoutes(app: FastifyInstance) {
 
   // ================= Codeup Proxy APIs =================
 
-  app.get('/api/yunxiao/codeup/groups', { preHandler: [app.authenticate] }, async (request, reply) => {
+  app.get('/api/yunxiao/codeup/groups', { preHandler: [app.requirePermission('devops:repo:view')] }, async (request, reply) => {
     try {
       const ctx = await resolveUserContext(request.user.id)
       const data = await listYunxiaoCodeGroups(ctx.apiBaseUrl, ctx.token, ctx.orgId)
@@ -399,7 +644,7 @@ export async function yunxiaoRoutes(app: FastifyInstance) {
     }
   })
 
-  app.get('/api/yunxiao/codeup/repositories', { preHandler: [app.authenticate] }, async (request, reply) => {
+  app.get('/api/yunxiao/codeup/repositories', { preHandler: [app.requireAnyPermission(['devops:repo:view', 'devops:deploy:view'], '代码仓库')] }, async (request, reply) => {
     const q = request.query as {
       groupId?: string
       groupPath?: string
@@ -436,7 +681,7 @@ export async function yunxiaoRoutes(app: FastifyInstance) {
 
   app.get(
     '/api/yunxiao/codeup/repositories/:repoId/branches',
-    { preHandler: [app.authenticate] },
+    { preHandler: [app.requireAnyPermission(['devops:repo:view', 'devops:deploy:view'], '代码分支')] },
     async (request, reply) => {
       const { repoId } = request.params as { repoId: string }
       const q = request.query as { search?: string; page?: string; perPage?: string }
@@ -456,7 +701,7 @@ export async function yunxiaoRoutes(app: FastifyInstance) {
 
   app.get(
     '/api/yunxiao/codeup/repositories/:repoId/commits',
-    { preHandler: [app.authenticate] },
+    { preHandler: [app.requirePermission('devops:repo:view')] },
     async (request, reply) => {
       const { repoId } = request.params as { repoId: string }
       const q = request.query as { refName?: string; page?: string; perPage?: string }
@@ -476,7 +721,7 @@ export async function yunxiaoRoutes(app: FastifyInstance) {
 
   app.get(
     '/api/yunxiao/codeup/repositories/:repoId/change-requests',
-    { preHandler: [app.authenticate] },
+    { preHandler: [app.requirePermission('devops:repo:view')] },
     async (request, reply) => {
       const { repoId } = request.params as { repoId: string }
       const q = request.query as { state?: string; page?: string; perPage?: string }
@@ -496,7 +741,7 @@ export async function yunxiaoRoutes(app: FastifyInstance) {
 
   // ================= Flow Proxy APIs =================
 
-  app.get('/api/yunxiao/flow/pipeline-groups', { preHandler: [app.authenticate] }, async (request, reply) => {
+  app.get('/api/yunxiao/flow/pipeline-groups', { preHandler: [app.requirePermission('devops:deploy:view')] }, async (request, reply) => {
     try {
       const ctx = await resolveUserContext(request.user.id)
       const data = await listYunxiaoPipelineGroups(ctx.apiBaseUrl, ctx.token, ctx.orgId)
@@ -506,7 +751,7 @@ export async function yunxiaoRoutes(app: FastifyInstance) {
     }
   })
 
-  app.get('/api/yunxiao/flow/pipelines', { preHandler: [app.authenticate] }, async (request, reply) => {
+  app.get('/api/yunxiao/flow/pipelines', { preHandler: [app.requirePermission('devops:deploy:view')] }, async (request, reply) => {
     const q = request.query as {
       groupId?: string
       pipelineName?: string
@@ -541,7 +786,7 @@ export async function yunxiaoRoutes(app: FastifyInstance) {
 
   app.get(
     '/api/yunxiao/flow/pipelines/:pipelineId',
-    { preHandler: [app.authenticate] },
+    { preHandler: [app.requirePermission('devops:deploy:view')] },
     async (request, reply) => {
       const { pipelineId } = request.params as { pipelineId: string }
       try {
@@ -556,7 +801,7 @@ export async function yunxiaoRoutes(app: FastifyInstance) {
 
   app.get(
     '/api/yunxiao/flow/pipelines/:pipelineId/runs',
-    { preHandler: [app.authenticate] },
+    { preHandler: [app.requirePermission('devops:deploy:view')] },
     async (request, reply) => {
       const { pipelineId } = request.params as { pipelineId: string }
       const q = request.query as { page?: string; perPage?: string; status?: string; triggerMode?: string }
@@ -587,7 +832,7 @@ export async function yunxiaoRoutes(app: FastifyInstance) {
 
   app.get(
     '/api/yunxiao/flow/pipelines/:pipelineId/runs/:runId',
-    { preHandler: [app.authenticate] },
+    { preHandler: [app.requirePermission('devops:deploy:view')] },
     async (request, reply) => {
       const { pipelineId, runId } = request.params as { pipelineId: string; runId: string }
       try {
@@ -606,7 +851,7 @@ export async function yunxiaoRoutes(app: FastifyInstance) {
 
   app.post(
     '/api/yunxiao/flow/pipelines/:pipelineId/runs',
-    { preHandler: [app.authenticate] },
+    { preHandler: [app.requirePermission('devops:deploy:trigger')] },
     async (request, reply) => {
       const { pipelineId } = request.params as { pipelineId: string }
       const parsed = triggerPipelineSchema.safeParse(request.body || {})
@@ -631,7 +876,7 @@ export async function yunxiaoRoutes(app: FastifyInstance) {
 
   app.post(
     '/api/yunxiao/flow/pipelines/:pipelineId/runs/:runId/stop',
-    { preHandler: [app.authenticate] },
+    { preHandler: [app.requirePermission('devops:deploy:trigger')] },
     async (request, reply) => {
       const { pipelineId, runId } = request.params as { pipelineId: string; runId: string }
       try {
@@ -646,7 +891,7 @@ export async function yunxiaoRoutes(app: FastifyInstance) {
 
   app.get(
     '/api/yunxiao/flow/pipelines/:pipelineId/runs/:runId/jobs/:jobId/log',
-    { preHandler: [app.authenticate] },
+    { preHandler: [app.requirePermission('devops:deploy:view')] },
     async (request, reply) => {
       const { pipelineId, runId, jobId } = request.params as {
         pipelineId: string

@@ -2,7 +2,14 @@ import type { FastifyInstance } from 'fastify'
 import { Prisma } from '@prisma/client'
 import dayjs from 'dayjs'
 import { z } from 'zod'
-import { ASSET_ENV_LIST, ASSET_PANEL_TYPE_LIST, ASSET_SERVER_STATUS_LIST } from '@proj-manager/shared'
+import {
+  ASSET_ENV_LIST,
+  ASSET_PANEL_TYPE_LIST,
+  ASSET_READ_PERMISSIONS,
+  ASSET_SERVER_STATUS_LIST,
+  hasPermission,
+  type PermissionCode
+} from '@proj-manager/shared'
 import { prisma } from '../../lib/prisma.js'
 import { decryptAssetSecret } from '../../lib/crypto.js'
 import {
@@ -63,8 +70,16 @@ async function portCheck(tx: Tx, hostIp: string, port: number, id?: number) {
 export async function assetRoutes(root: FastifyInstance) {
   await root.register(
     async (app) => {
-      const auth = { preHandler: app.authenticate }
-      const admin = { preHandler: app.requireAdmin }
+      const canReadAnyAsset = {
+        preHandler: [app.requireAnyPermission(ASSET_READ_PERMISSIONS, '资源台账')]
+      }
+      const perm = (code: PermissionCode) => ({ preHandler: [app.requirePermission(code)] })
+      const permAny = (codes: readonly PermissionCode[], hint?: string) => ({
+        preHandler: [app.requireAnyPermission(codes, hint)]
+      })
+      const permAll = (codes: readonly PermissionCode[]) => ({
+        preHandler: [app.requireAllPermissions(codes)]
+      })
       app.addHook('onSend', async (_req, reply) => {
         reply.header('Cache-Control', 'no-store')
       })
@@ -85,13 +100,20 @@ export async function assetRoutes(root: FastifyInstance) {
         const status = error.statusCode ?? 500
         return reply.code(status).send({ message: status < 500 ? error.message : '资源台账操作失败' })
       })
-      app.get('/summary', auth, async (req) => {
+      app.get('/summary', canReadAnyAsset, async (req) => {
+        const canViewServers = hasPermission(req.user, 'asset:server:view')
+        const canViewServices = hasPermission(req.user, 'asset:service:view')
+        const canViewMinis = hasPermission(req.user, 'asset:miniprogram:view')
+        const canViewDomains = hasPermission(req.user, 'asset:domain:view')
+        const canViewClouds = hasPermission(req.user, 'asset:cloud_account:view')
         const [servers, services, minis, domains, clouds] = await Promise.all([
-          prisma.assetServer.findMany({ select: { status: true, expireAt: true } }),
-          prisma.assetService.findMany({ select: { hostIp: true } }),
-          prisma.assetMiniProgram.findMany({ select: { annualReviewDate: true } }),
-          prisma.assetDomain.findMany({ select: { syncStatus: true, expireAt: true, cloudAccountId: true } }),
-          req.user.role === 'ADMIN' ? prisma.assetCloudAccount.count() : null
+          canViewServers ? prisma.assetServer.findMany({ select: { status: true, expireAt: true } }) : [],
+          canViewServices ? prisma.assetService.findMany({ select: { hostIp: true } }) : [],
+          canViewMinis ? prisma.assetMiniProgram.findMany({ select: { annualReviewDate: true } }) : [],
+          canViewDomains
+            ? prisma.assetDomain.findMany({ select: { syncStatus: true, expireAt: true, cloudAccountId: true } })
+            : [],
+          canViewClouds ? prisma.assetCloudAccount.count() : null
         ])
         const expiry = servers.map((s) => serverExpiry(s).expireUrgency)
         const review = minis.map((s) => miniExpiry(s).reviewUrgency)
@@ -124,7 +146,7 @@ export async function assetRoutes(root: FastifyInstance) {
           cloudAccounts: clouds === null ? null : { total: clouds }
         }
       })
-      app.get('/servers', auth, async (req) => {
+      app.get('/servers', permAny(['asset:server:view', 'asset:service:manage'], '服务器'), async (req) => {
         const q = z
           .object({
             keyword,
@@ -147,13 +169,14 @@ export async function assetRoutes(root: FastifyInstance) {
           include: serverInclude,
           orderBy: { id: 'asc' }
         })
+        const canViewCloudAccount = hasPermission(req.user, 'asset:cloud_account:view')
         return {
           items: rows
-            .map((r) => serverDTO(r, req.user.role === 'ADMIN'))
+            .map((r) => serverDTO(r, canViewCloudAccount))
             .filter((r) => onlyWarning !== 'true' || isWarning(r.expireUrgency))
         }
       })
-      app.get('/servers/:id/detail', auth, async (req) => {
+      app.get('/servers/:id/detail', perm('asset:server:view'), async (req) => {
         const id = idParam(req.params)
         const row = await prisma.assetServer.findUniqueOrThrow({ where: { id }, include: serverInclude })
         const services = await prisma.assetService.findMany({
@@ -161,9 +184,9 @@ export async function assetRoutes(root: FastifyInstance) {
           include: serviceInclude,
           orderBy: { port: 'asc' }
         })
-        return { server: serverDTO(row, req.user.role === 'ADMIN'), services }
+        return { server: serverDTO(row, hasPermission(req.user, 'asset:cloud_account:view')), services }
       })
-      app.get('/services', auth, async (req) => {
+      app.get('/services', perm('asset:service:view'), async (req) => {
         const { keyword: k, ...where } = z
           .object({
             keyword,
@@ -189,8 +212,8 @@ export async function assetRoutes(root: FastifyInstance) {
             : rows
         }
       })
-      app.get('/services/redis-map', auth, async () => ({ hosts: await redisMap() }))
-      app.get('/mini-programs', auth, async (req) => {
+      app.get('/services/redis-map', perm('asset:service:view'), async () => ({ hosts: await redisMap() }))
+      app.get('/mini-programs', perm('asset:miniprogram:view'), async (req) => {
         const {
           keyword: k,
           projectId,
@@ -219,7 +242,7 @@ export async function assetRoutes(root: FastifyInstance) {
             .sort((a, b) => Number(!a.annualReviewDate) - Number(!b.annualReviewDate))
         }
       })
-      app.get('/cloud-accounts', admin, async (req) => {
+      app.get('/cloud-accounts', perm('asset:cloud_account:view'), async (req) => {
         const { keyword: k, provider } = z.object({ keyword, provider: keyword }).parse(req.query)
         const rows = await prisma.assetCloudAccount.findMany({
           where: {
@@ -233,7 +256,7 @@ export async function assetRoutes(root: FastifyInstance) {
         })
         return { items: rows.map(cloudDTO) }
       })
-      app.post('/servers', admin, async (req) => {
+      app.post('/servers', perm('asset:server:manage'), async (req) => {
         const p = serverSchema.parse(req.body)
         return prisma.$transaction(async (tx) => {
           const { id, name } = await tx.assetServer.create({
@@ -243,7 +266,7 @@ export async function assetRoutes(root: FastifyInstance) {
           return { id }
         })
       })
-      app.patch('/servers/:id', admin, async (req) => {
+      app.patch('/servers/:id', perm('asset:server:manage'), async (req) => {
         const id = idParam(req.params),
           p = serverSchema.partial().parse(req.body)
         return prisma.$transaction(async (tx) => {
@@ -260,7 +283,7 @@ export async function assetRoutes(root: FastifyInstance) {
         app.route({
           method,
           url: '/services' + suffix,
-          ...auth,
+          ...perm('asset:service:manage'),
           handler: async (req) => {
             const id = create ? undefined : idParam(req.params)
             const input = create ? serviceSchema.parse(req.body) : serviceSchema.partial().parse(req.body)
@@ -300,7 +323,7 @@ export async function assetRoutes(root: FastifyInstance) {
         app.route({
           method,
           url: '/mini-programs' + suffix,
-          ...admin,
+          ...perm('asset:miniprogram:manage'),
           handler: async (req) => {
             const id = create ? undefined : idParam(req.params)
             return prisma.$transaction(async (tx) => {
@@ -319,7 +342,7 @@ export async function assetRoutes(root: FastifyInstance) {
         app.route({
           method,
           url: '/cloud-accounts' + suffix,
-          ...admin,
+          ...perm('asset:cloud_account:manage'),
           handler: async (req) => {
             const id = create ? undefined : idParam(req.params)
             return prisma.$transaction(async (tx) => {
@@ -337,13 +360,30 @@ export async function assetRoutes(root: FastifyInstance) {
         })
       }
       const targets = {
-        servers: 'SERVER',
-        services: 'SERVICE',
-        'mini-programs': 'MINI_PROGRAM',
-        'cloud-accounts': 'CLOUD_ACCOUNT'
-      } as const
-      for (const [path, target] of Object.entries(targets)) {
-        app.delete('/' + path + '/:id', admin, async (req) => {
+        servers: {
+          target: 'SERVER' as const,
+          deletePerm: 'asset:server:manage' as PermissionCode,
+          viewPerm: 'asset:server:view' as PermissionCode
+        },
+        services: {
+          target: 'SERVICE' as const,
+          deletePerm: 'asset:service:delete' as PermissionCode,
+          viewPerm: 'asset:service:view' as PermissionCode
+        },
+        'mini-programs': {
+          target: 'MINI_PROGRAM' as const,
+          deletePerm: 'asset:miniprogram:manage' as PermissionCode,
+          viewPerm: 'asset:miniprogram:view' as PermissionCode
+        },
+        'cloud-accounts': {
+          target: 'CLOUD_ACCOUNT' as const,
+          deletePerm: 'asset:cloud_account:manage' as PermissionCode,
+          viewPerm: 'asset:cloud_account:view' as PermissionCode
+        }
+      }
+      for (const [path, cfg] of Object.entries(targets)) {
+        const { target, deletePerm, viewPerm } = cfg
+        app.delete('/' + path + '/:id', perm(deletePerm), async (req) => {
           const id = idParam(req.params),
             where = { id }
           await prisma.$transaction(async (tx) => {
@@ -360,7 +400,7 @@ export async function assetRoutes(root: FastifyInstance) {
           return { id }
         })
         if (target === 'SERVICE') continue
-        app.post('/' + path + '/:id/reveal', admin, async (req) => {
+        app.post('/' + path + '/:id/reveal', permAll([viewPerm, 'asset:secret:reveal']), async (req) => {
           const id = idParam(req.params),
             where = { id }
           const { action } = actionSchema.parse(req.body ?? {})
@@ -397,7 +437,7 @@ export async function assetRoutes(root: FastifyInstance) {
           })
         })
       }
-      app.post('/mini-programs/:id/complete-review', admin, async (req) => {
+      app.post('/mini-programs/:id/complete-review', perm('asset:miniprogram:manage'), async (req) => {
         const id = idParam(req.params)
         const { nextReviewDate } = z.object({ nextReviewDate: dateString.optional() }).parse(req.body ?? {})
         return prisma.$transaction(async (tx) => {
@@ -422,20 +462,22 @@ export async function assetRoutes(root: FastifyInstance) {
           return { annualReviewDate: date }
         })
       })
-      app.post('/excel/import/preview', admin, async (req) => {
+      app.post('/excel/import/preview', perm('asset:import'), async (req) => {
         const file = await req.file()
         if (!file || !file.filename.toLowerCase().endsWith('.xlsx')) fail(400, '请选择 .xlsx 工作簿')
         return previewLedger(await file.toBuffer(), file.filename, req.user.id)
       })
-      app.post('/excel/import/commit', admin, async (req) => {
+      app.post('/excel/import/commit', perm('asset:import'), async (req) => {
         const { previewToken, conflictStrategy } = z
           .object({ previewToken: z.string().uuid(), conflictStrategy: z.enum(['skip', 'overwrite']) })
           .parse(req.body)
         return commitLedger(previewToken, conflictStrategy, req.user.id)
       })
-      app.get('/excel/export', auth, async (req, reply) => {
+      app.get('/excel/export', perm('asset:export'), async (req, reply) => {
         const { mode } = z.object({ mode: z.enum(['masked', 'full']).default('masked') }).parse(req.query)
-        const admin = req.user.role === 'ADMIN'
+        const canExportFull = hasPermission(req.user, 'asset:export_full')
+        const canIncludeCloudAccounts =
+          mode === 'full' ? canExportFull : hasPermission(req.user, 'asset:cloud_account:view')
         if (mode === 'full') {
           await recordAssetAudit(
             prisma,
@@ -444,17 +486,17 @@ export async function assetRoutes(root: FastifyInstance) {
             null,
             '台账导出',
             'EXPORT_FULL',
-            admin ? '完整备份' : '权限不足，已拒绝'
+            canExportFull ? '完整备份' : '权限不足，已拒绝'
           )
-          if (!admin) fail(403, '仅管理员可导出完整备份')
+          if (!canExportFull) fail(403, '当前账号缺少「导出完整明文台账」权限，请联系管理员配置')
         }
-        const buffer = await exportLedger(admin, mode === 'full')
+        const buffer = await exportLedger(canIncludeCloudAccounts, mode === 'full')
         return reply
           .type('application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
           .header('Content-Disposition', `attachment; filename="assets-${mode}.xlsx"`)
           .send(buffer)
       })
-      app.get('/audit-logs', admin, async (req) => {
+      app.get('/audit-logs', perm('asset:audit:view'), async (req) => {
         const { page, pageSize, ...where } = z
           .object({
             targetType: z

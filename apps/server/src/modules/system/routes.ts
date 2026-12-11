@@ -53,7 +53,7 @@ function pagination(page: number, pageSize: number, total: number) {
 const userSelect = { select: { username: true, realName: true } } as const
 
 export async function systemRoutes(app: FastifyInstance) {
-  app.get('/api/system/login-logs', { preHandler: [app.requireAdmin] }, async (request, reply) => {
+  app.get('/api/system/login-logs', { preHandler: [app.requirePermission('system:log:view')] }, async (request, reply) => {
     const parsed = loginLogQuery.safeParse(request.query)
     if (!parsed.success) {
       return reply.code(400).send({ message: parsed.error.issues[0]?.message || '查询参数有误' })
@@ -94,7 +94,7 @@ export async function systemRoutes(app: FastifyInstance) {
     return res
   })
 
-  app.get('/api/system/login-logs/summary', { preHandler: [app.requireAdmin] }, async () => {
+  app.get('/api/system/login-logs/summary', { preHandler: [app.requirePermission('system:log:view')] }, async () => {
     const todayStart = dayjs().startOf('day').toDate()
     const weekStart = dayjs().subtract(6, 'day').startOf('day').toDate()
     const [todayLoginUsers, todayOpUsers, todayFailed, weekLoginUsers, weekOpUsers, todayOps] = await Promise.all([
@@ -121,7 +121,7 @@ export async function systemRoutes(app: FastifyInstance) {
     return summary
   })
 
-  app.get('/api/system/operation-logs', { preHandler: [app.requireAdmin] }, async (request, reply) => {
+  app.get('/api/system/operation-logs', { preHandler: [app.requirePermission('system:log:view')] }, async (request, reply) => {
     const parsed = operationQuery.safeParse(request.query)
     if (!parsed.success) {
       return reply.code(400).send({ message: parsed.error.issues[0]?.message || '查询参数有误' })

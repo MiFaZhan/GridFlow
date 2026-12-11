@@ -7,12 +7,14 @@ import {
   canCreateWorkItemForOwner,
   canDeleteWorkItem,
   canEditWorkItem,
+  canManageAllWorkItems,
   formatRichTextSummary,
   getPriorityMeta,
   getStatusMeta,
   getTypeMeta,
   isClosedStatus,
   isWorkItemInClosedSprint,
+  WORK_ITEM_READ_PERMISSIONS,
   WORK_ITEM_STATUS_LIST,
   WORK_ITEM_TYPE_LIST,
   type WorkItemPriority,
@@ -22,6 +24,7 @@ import {
 import { prisma } from '../../lib/prisma.js'
 import { generateUniqueWorkItemCode } from '../../lib/code-gen.js'
 import { formatWorkItem, WORK_ITEM_INCLUDE } from '../../lib/formatters.js'
+import { syncFeedbackStatusesByWorkItems } from '../feedback/sync.js'
 import type { Prisma } from '@prisma/client'
 
 const priorityEnum = z.enum(['P0', 'P1', 'P2'])
@@ -106,7 +109,7 @@ function parseCsvStrings(raw?: string): string[] {
 
 async function validateTargetSprintForWrite(
   sprintId: number | null | undefined,
-  role: 'ADMIN' | 'MEMBER',
+  canManageAll: boolean,
   actionLabel: string
 ): Promise<{ statusCode: number; message: string } | null> {
   if (!sprintId) return null
@@ -117,17 +120,24 @@ async function validateTargetSprintForWrite(
   if (!sprint) {
     return { statusCode: 404, message: '目标迭代不存在' }
   }
-  if (role !== 'ADMIN' && sprint.status === 'CLOSED') {
+  if (!canManageAll && sprint.status === 'CLOSED') {
     return {
       statusCode: 403,
-      message: `迭代「${sprint.name}」已归档，普通成员无权${actionLabel}`
+      message: `迭代「${sprint.name}」已归档，无「全局需求管理」权限不可${actionLabel}`
     }
   }
   return null
 }
 
 export async function workItemRoutes(app: FastifyInstance) {
-  app.get('/api/work-items', { preHandler: [app.authenticate] }, async (request) => {
+  const canReadWorkItems = {
+    preHandler: [app.requireAnyPermission(WORK_ITEM_READ_PERMISSIONS, '需求查看')]
+  }
+  const canWriteWorkItems = {
+    preHandler: [app.requireAnyPermission(['work_item:write', 'work_item:manage_all'], '维护需求')]
+  }
+
+  app.get('/api/work-items', canReadWorkItems, async (request) => {
     const q = request.query as {
       sprintId?: string
       sprintIds?: string
@@ -470,22 +480,34 @@ export async function workItemRoutes(app: FastifyInstance) {
     }
   })
 
-  app.post('/api/work-items', { preHandler: [app.authenticate] }, async (request, reply) => {
+  app.get('/api/work-items/:id', canReadWorkItems, async (request, reply) => {
+    const id = Number((request.params as { id: string }).id)
+    if (!Number.isInteger(id)) return reply.code(400).send({ message: '无效需求 ID' })
+    const item = await prisma.workItem.findUnique({
+      where: { id },
+      include: WORK_ITEM_INCLUDE
+    })
+    if (!item) return reply.code(404).send({ message: '需求不存在' })
+    return { item: formatWorkItem(item) }
+  })
+
+  app.post('/api/work-items', canWriteWorkItems, async (request, reply) => {
     const parsed = createWorkItemSchema.safeParse(request.body)
     if (!parsed.success) {
       return reply.code(400).send({ message: parsed.error.issues[0]?.message || '参数有误' })
     }
 
     const d = parsed.data
+    const manageAll = canManageAllWorkItems(request.user)
     if (!canCreateWorkItemForOwner(request.user, d.ownerId)) {
       return reply
         .code(403)
-        .send({ message: '普通成员不可替他人创建需求，负责人仅可设为本人或留空' })
+        .send({ message: '当前账号无「全局需求管理」权限，负责人仅可设为本人或留空' })
     }
 
     const sprintErr = await validateTargetSprintForWrite(
       d.sprintId,
-      request.user.role,
+      manageAll,
       '向该迭代新增需求'
     )
     if (sprintErr) {
@@ -494,7 +516,7 @@ export async function workItemRoutes(app: FastifyInstance) {
 
     const sprintId = d.sprintId ?? null
     const ownerId =
-      request.user.role !== 'ADMIN' && d.ownerId === undefined ? request.user.id : (d.ownerId ?? null)
+      !manageAll && d.ownerId === undefined ? request.user.id : (d.ownerId ?? null)
     const status: WorkItemStatus = d.status ?? (sprintId ? 'NOT_STARTED' : 'UNSCHEDULED')
     const code = await generateUniqueWorkItemCode(d.type)
 
@@ -539,21 +561,22 @@ export async function workItemRoutes(app: FastifyInstance) {
 
   app.post(
     '/api/work-items/batch-create',
-    { preHandler: [app.authenticate] },
+    canWriteWorkItems,
     async (request, reply) => {
       const parsed = batchCreateSchema.safeParse(request.body)
       if (!parsed.success) {
         return reply.code(400).send({ message: parsed.error.issues[0]?.message || '参数有误' })
       }
 
-      if (request.user.role !== 'ADMIN') {
+      const manageAll = canManageAllWorkItems(request.user)
+      if (!manageAll) {
         const forbiddenOwner = parsed.data.items.find(
           (row) => !canCreateWorkItemForOwner(request.user, row.ownerId)
         )
         if (forbiddenOwner) {
           return reply
             .code(403)
-            .send({ message: '普通成员不可替他人批量创建需求，负责人仅可设为本人或留空' })
+            .send({ message: '当前账号无「全局需求管理」权限，批量创建时负责人仅可设为本人或留空' })
         }
       }
 
@@ -572,11 +595,11 @@ export async function workItemRoutes(app: FastifyInstance) {
         if (sprints.length !== uniqueSprintIds.length) {
           return reply.code(404).send({ message: '包含不存在的目标迭代' })
         }
-        if (request.user.role !== 'ADMIN') {
+        if (!manageAll) {
           const closed = sprints.find((s) => s.status === 'CLOSED')
           if (closed) {
             return reply.code(403).send({
-              message: `迭代「${closed.name}」已归档，普通成员无权向该迭代批量新增需求`
+              message: `迭代「${closed.name}」已归档，无「全局需求管理」权限不可向该迭代批量新增需求`
             })
           }
         }
@@ -589,7 +612,7 @@ export async function workItemRoutes(app: FastifyInstance) {
         const code = await generateUniqueWorkItemCode(row.type, reservedCodes)
         const sprintId = row.sprintId ?? null
         const ownerId =
-          request.user.role !== 'ADMIN' && row.ownerId === undefined
+          !manageAll && row.ownerId === undefined
             ? request.user.id
             : (row.ownerId ?? null)
         const status: WorkItemStatus = row.status ?? (sprintId ? 'NOT_STARTED' : 'UNSCHEDULED')
@@ -632,7 +655,7 @@ export async function workItemRoutes(app: FastifyInstance) {
     }
   )
 
-  app.patch('/api/work-items/:id', { preHandler: [app.authenticate] }, async (request, reply) => {
+  app.patch('/api/work-items/:id', canWriteWorkItems, async (request, reply) => {
     const id = Number((request.params as { id: string }).id)
     if (!Number.isInteger(id)) return reply.code(400).send({ message: '无效需求 ID' })
 
@@ -648,17 +671,18 @@ export async function workItemRoutes(app: FastifyInstance) {
     if (!existing) return reply.code(404).send({ message: '需求不存在' })
 
     const patch = { ...parsed.data }
+    const manageAll = canManageAllWorkItems(request.user)
 
-    if (request.user.role !== 'ADMIN') {
+    if (!manageAll) {
       if (isWorkItemInClosedSprint(existing)) {
         return reply
           .code(403)
-          .send({ message: '该需求所在迭代已归档，普通成员无权修改，请联系管理员' })
+          .send({ message: '该需求所在迭代已归档，无「全局需求管理」权限不可修改' })
       }
       if (!canEditWorkItem(existing, request.user)) {
         return reply
           .code(403)
-          .send({ message: '普通成员仅可修改自己负责（或本人创建且未分配）的需求' })
+          .send({ message: '当前仅可修改自己负责（或本人创建且未分配）的需求' })
       }
       if (
         patch.ownerId !== undefined &&
@@ -667,8 +691,8 @@ export async function workItemRoutes(app: FastifyInstance) {
         return reply.code(403).send({
           message:
             patch.ownerId === null
-              ? '管理员指派的需求不可自行取消负责人，如需调整请联系管理员'
-              : '普通成员不可将需求转派给他人，如需转派请联系管理员'
+              ? '他人指派的需求不可自行取消负责人，如需调整请联系管理者'
+              : '当前账号无「全局需求管理」权限，不可将需求转派给他人'
         })
       }
     }
@@ -676,7 +700,7 @@ export async function workItemRoutes(app: FastifyInstance) {
     if (patch.sprintId !== undefined && patch.sprintId !== null) {
       const sprintErr = await validateTargetSprintForWrite(
         patch.sprintId,
-        request.user.role,
+        manageAll,
         '将需求排入该迭代'
       )
       if (sprintErr) {
@@ -765,6 +789,10 @@ export async function workItemRoutes(app: FastifyInstance) {
         await tx.workItemLog.createMany({ data: logs })
       }
 
+      if (patch.status !== undefined || patch.sprintId !== undefined) {
+        await syncFeedbackStatusesByWorkItems(tx, [id], request.user.id, request.user.realName)
+      }
+
       return next
     })
 
@@ -773,7 +801,7 @@ export async function workItemRoutes(app: FastifyInstance) {
 
   app.post(
     '/api/work-items/batch-update',
-    { preHandler: [app.authenticate] },
+    canWriteWorkItems,
     async (request, reply) => {
       const parsed = batchUpdateSchema.safeParse(request.body)
       if (!parsed.success) {
@@ -785,11 +813,12 @@ export async function workItemRoutes(app: FastifyInstance) {
         where: { id: { in: ids } },
         include: WORK_ITEM_INCLUDE
       })
+      const manageAll = canManageAllWorkItems(request.user)
 
       if (data.sprintId !== undefined && data.sprintId !== null) {
         const sprintErr = await validateTargetSprintForWrite(
           data.sprintId,
-          request.user.role,
+          manageAll,
           '将需求批量排入该迭代'
         )
         if (sprintErr) {
@@ -797,18 +826,18 @@ export async function workItemRoutes(app: FastifyInstance) {
         }
       }
 
-      if (request.user.role !== 'ADMIN') {
+      if (!manageAll) {
         const inClosed = existingItems.filter((i) => isWorkItemInClosedSprint(i))
         if (inClosed.length > 0) {
           return reply.code(403).send({
-            message: `所选需求中有 ${inClosed.length} 条位于已归档迭代，普通成员无权批量修改`
+            message: `所选需求中有 ${inClosed.length} 条位于已归档迭代，无「全局需求管理」权限不可批量修改`
           })
         }
 
         const forbidden = existingItems.filter((i) => !canEditWorkItem(i, request.user))
         if (forbidden.length > 0) {
           return reply.code(403).send({
-            message: `所选需求中有 ${forbidden.length} 条非本人负责（或本人创建且未分配），普通成员无权批量修改`
+            message: `所选需求中有 ${forbidden.length} 条非本人负责（或本人创建且未分配），无权批量修改`
           })
         }
 
@@ -820,8 +849,8 @@ export async function workItemRoutes(app: FastifyInstance) {
             return reply.code(403).send({
               message:
                 data.ownerId === null
-                  ? '所选需求包含管理员指派项，普通成员不可批量取消负责人'
-                  : '普通成员不可批量将需求指派给他人，如需转派请联系管理员'
+                  ? '所选需求包含他人指派项，不可批量取消负责人'
+                  : '当前账号无「全局需求管理」权限，不可批量将需求指派给他人'
             })
           }
         }
@@ -857,6 +886,14 @@ export async function workItemRoutes(app: FastifyInstance) {
 
           results.push(formatWorkItem(next))
         }
+        if (data.status !== undefined || data.sprintId !== undefined) {
+          await syncFeedbackStatusesByWorkItems(
+            tx,
+            existingItems.map((i) => i.id),
+            request.user.id,
+            request.user.realName
+          )
+        }
         return results
       })
 
@@ -864,13 +901,13 @@ export async function workItemRoutes(app: FastifyInstance) {
     }
   )
 
-  app.post('/api/work-items/reorder', { preHandler: [app.authenticate] }, async (request, reply) => {
+  app.post('/api/work-items/reorder', canWriteWorkItems, async (request, reply) => {
     const parsed = reorderSchema.safeParse(request.body)
     if (!parsed.success) {
       return reply.code(400).send({ message: '排序参数有误' })
     }
 
-    if (request.user.role !== 'ADMIN' && parsed.data.items.length > 0) {
+    if (!canManageAllWorkItems(request.user) && parsed.data.items.length > 0) {
       const ids = parsed.data.items.map((it) => it.id)
       const targetItems = await prisma.workItem.findMany({
         where: { id: { in: ids } },
@@ -883,10 +920,10 @@ export async function workItemRoutes(app: FastifyInstance) {
       })
 
       if (targetItems.some((i) => isWorkItemInClosedSprint(i))) {
-        return reply.code(403).send({ message: '包含已归档迭代的需求，普通成员无权调整排序' })
+        return reply.code(403).send({ message: '包含已归档迭代的需求，无权调整排序' })
       }
       if (targetItems.some((i) => !canEditWorkItem(i, request.user))) {
-        return reply.code(403).send({ message: '包含非本人负责的需求，普通成员无权调整排序' })
+        return reply.code(403).send({ message: '包含非本人负责的需求，无权调整排序' })
       }
     }
 
@@ -898,7 +935,7 @@ export async function workItemRoutes(app: FastifyInstance) {
     return { message: '排序已保存' }
   })
 
-  app.delete('/api/work-items/:id', { preHandler: [app.authenticate] }, async (request, reply) => {
+  app.delete('/api/work-items/:id', canWriteWorkItems, async (request, reply) => {
     const id = Number((request.params as { id: string }).id)
     if (!Number.isInteger(id)) return reply.code(400).send({ message: '无效需求 ID' })
 
@@ -913,15 +950,15 @@ export async function workItemRoutes(app: FastifyInstance) {
     })
     if (!item) return reply.code(404).send({ message: '需求不存在' })
 
-    if (request.user.role !== 'ADMIN') {
+    if (!canManageAllWorkItems(request.user)) {
       if (isWorkItemInClosedSprint(item)) {
         return reply
           .code(403)
-          .send({ message: '该需求所在迭代已归档，普通成员无权删除，请联系管理员' })
+          .send({ message: '该需求所在迭代已归档，无「全局需求管理」权限不可删除' })
       }
       if (!canDeleteWorkItem(item, request.user)) {
         return reply.code(403).send({
-          message: '普通成员仅可删除本人创建且未指派给他人的需求，其他需求请联系管理员'
+          message: '当前仅可删除本人创建且未指派给他人的需求，其他需求请联系管理者'
         })
       }
     }
@@ -932,7 +969,7 @@ export async function workItemRoutes(app: FastifyInstance) {
 
   app.post(
     '/api/work-items/batch-delete',
-    { preHandler: [app.authenticate] },
+    canWriteWorkItems,
     async (request, reply) => {
       const parsed = batchDeleteSchema.safeParse(request.body)
       if (!parsed.success) {
@@ -948,17 +985,17 @@ export async function workItemRoutes(app: FastifyInstance) {
           sprint: { select: { status: true } }
         }
       })
-      if (request.user.role !== 'ADMIN') {
+      if (!canManageAllWorkItems(request.user)) {
         const inClosed = items.filter((i) => isWorkItemInClosedSprint(i))
         if (inClosed.length > 0) {
           return reply.code(403).send({
-            message: `所选需求中有 ${inClosed.length} 条位于已归档迭代，普通成员无权批量删除`
+            message: `所选需求中有 ${inClosed.length} 条位于已归档迭代，无权批量删除`
           })
         }
         const forbidden = items.filter((i) => !canDeleteWorkItem(i, request.user))
         if (forbidden.length > 0) {
           return reply.code(403).send({
-            message: `所选需求中有 ${forbidden.length} 条非本人创建或已指派给他人，普通成员无权批量删除`
+            message: `所选需求中有 ${forbidden.length} 条非本人创建或已指派给他人，无权批量删除`
           })
         }
       }
@@ -968,7 +1005,7 @@ export async function workItemRoutes(app: FastifyInstance) {
     }
   )
 
-  app.get('/api/work-items/:id/logs', { preHandler: [app.authenticate] }, async (request, reply) => {
+  app.get('/api/work-items/:id/logs', canReadWorkItems, async (request, reply) => {
     const id = Number((request.params as { id: string }).id)
     if (!Number.isInteger(id)) return reply.code(400).send({ message: '无效需求 ID' })
 

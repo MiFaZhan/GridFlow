@@ -1,3 +1,9 @@
+import {
+  hasPermission,
+  type PermissionCode,
+  type RoleSummaryDTO
+} from './permissions.js'
+
 export type UserRole = 'ADMIN' | 'MEMBER'
 
 export type ProjectCategory = 'PRODUCT' | 'CUSTOMER'
@@ -441,6 +447,8 @@ export function normalizeWorkItemMeta(input: WorkItemMetaConfig): {
 export interface PermissionActor {
   id: number
   role: UserRole
+  isSuperAdmin?: boolean
+  permissions?: readonly PermissionCode[]
 }
 
 export interface WorkItemPermissionTarget {
@@ -448,6 +456,17 @@ export interface WorkItemPermissionTarget {
   createdById: number | null
   sprintStatus?: SprintStatus | null
   sprint?: { status: SprintStatus } | null
+}
+
+export function canManageAllWorkItems(actor: PermissionActor | null | undefined): boolean {
+  return hasPermission(actor, 'work_item:manage_all')
+}
+
+export function canWriteWorkItems(actor: PermissionActor | null | undefined): boolean {
+  if (!actor) return false
+  if (canManageAllWorkItems(actor)) return true
+  if (actor.permissions === undefined) return true
+  return hasPermission(actor, 'work_item:write')
 }
 
 export function isWorkItemInClosedSprint(item: WorkItemPermissionTarget): boolean {
@@ -459,7 +478,7 @@ export function isWorkItemOwnedByActor(
   actor: PermissionActor | null | undefined
 ): boolean {
   if (!actor) return false
-  if (actor.role === 'ADMIN') return true
+  if (canManageAllWorkItems(actor)) return true
   return item.ownerId === actor.id || (item.ownerId === null && item.createdById === actor.id)
 }
 
@@ -468,7 +487,8 @@ export function canEditWorkItem(
   actor: PermissionActor | null | undefined
 ): boolean {
   if (!actor) return false
-  if (actor.role === 'ADMIN') return true
+  if (canManageAllWorkItems(actor)) return true
+  if (!canWriteWorkItems(actor)) return false
   if (isWorkItemInClosedSprint(item)) return false
   return isWorkItemOwnedByActor(item, actor)
 }
@@ -478,7 +498,8 @@ export function canDeleteWorkItem(
   actor: PermissionActor | null | undefined
 ): boolean {
   if (!actor) return false
-  if (actor.role === 'ADMIN') return true
+  if (canManageAllWorkItems(actor)) return true
+  if (!canWriteWorkItems(actor)) return false
   if (isWorkItemInClosedSprint(item)) return false
   return item.createdById === actor.id && (item.ownerId === null || item.ownerId === actor.id)
 }
@@ -489,7 +510,7 @@ export function canAssignWorkItemOwner(
   nextOwnerId: number | null
 ): boolean {
   if (!actor) return false
-  if (actor.role === 'ADMIN') return true
+  if (canManageAllWorkItems(actor)) return true
   if (!canEditWorkItem(item, actor)) return false
   if (nextOwnerId === actor.id) return true
   if (nextOwnerId === null) return item.createdById === actor.id
@@ -501,7 +522,8 @@ export function canCreateWorkItemForOwner(
   ownerId: number | null | undefined
 ): boolean {
   if (!actor) return false
-  if (actor.role === 'ADMIN') return true
+  if (canManageAllWorkItems(actor)) return true
+  if (!canWriteWorkItems(actor)) return false
   return ownerId === undefined || ownerId === null || ownerId === actor.id
 }
 
@@ -522,6 +544,25 @@ export interface YunxiaoEnterpriseConfigDTO {
   apiBaseUrl: string
   defaultOrgId: string
   defaultOrgName: string
+}
+
+export interface YunxiaoEnterpriseConfigItemDTO extends YunxiaoEnterpriseConfigDTO {
+  id: number
+  name: string
+  isPrimary: boolean
+  remark: string | null
+  boundUserCount: number
+  createdAt: string
+  updatedAt: string
+}
+
+export interface YunxiaoEnterpriseConfigUpsertPayload {
+  name: string
+  apiBaseUrl: string
+  defaultOrgId: string
+  defaultOrgName?: string
+  isPrimary?: boolean
+  remark?: string | null
 }
 
 export interface YunxiaoUserProfileDTO {
@@ -779,6 +820,9 @@ export interface UserDTO {
   role: UserRole
   /** HUMAN 人类账号；AGENT 由 agent 使用的 API 主体（不可密码登录） */
   kind: 'HUMAN' | 'AGENT'
+  roles: RoleSummaryDTO[]
+  isSuperAdmin: boolean
+  permissions?: PermissionCode[]
   isActive: boolean
   createdAt: string
   yunxiaoBinding?: YunxiaoBindingSummaryDTO | null
@@ -856,6 +900,8 @@ export interface SprintPagedResponse {
   }
 }
 
+import type { WorkItemFeedbackRefDTO } from './feedback.js'
+
 export interface WorkItemDTO {
   id: number
   code: string
@@ -878,6 +924,7 @@ export interface WorkItemDTO {
   createdById: number | null
   createdAt: string
   updatedAt: string
+  feedbackRefs?: WorkItemFeedbackRefDTO[]
 }
 
 export interface WorkItemLogDTO {
@@ -909,3 +956,5 @@ export interface CarryOverRecordDTO {
 export * from './assets.js'
 export * from './storage.js'
 export * from './system-logs.js'
+export * from './feedback.js'
+export * from './permissions.js'

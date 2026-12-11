@@ -47,6 +47,7 @@ const auth = useAuthStore()
 const enterpriseConfig = ref<YunxiaoEnterpriseConfigDTO | null>(null)
 const bindDialogVisible = ref(false)
 const bound = computed(() => Boolean(auth.user?.yunxiaoBinding))
+const canTriggerDeploy = computed(() => auth.can('devops:deploy:trigger'))
 
 // Pipeline Groups Sidebar
 const groupPanelOpen = ref(true)
@@ -1315,9 +1316,15 @@ onUnmounted(() => {
               </template>
             </el-table-column>
 
-            <el-table-column label="操作" width="265" align="right">
+            <el-table-column label="操作" :width="canTriggerDeploy ? 265 : 185" align="right">
               <template #default="{ row }">
-                <el-button type="primary" size="small" :icon="VideoPlay" @click="openTriggerDialog(row)">
+                <el-button
+                  v-if="canTriggerDeploy"
+                  type="primary"
+                  size="small"
+                  :icon="VideoPlay"
+                  @click="openTriggerDialog(row)"
+                >
                   部署运行
                 </el-button>
                 <el-button size="small" :icon="List" @click="openRunsDrawer(row)">运行记录</el-button>
@@ -1503,7 +1510,13 @@ onUnmounted(() => {
             </el-tag>
           </div>
           <div class="flex items-center gap-2">
-            <el-button type="primary" size="small" :icon="VideoPlay" @click="openTriggerDialog(activePipeline)">
+            <el-button
+              v-if="canTriggerDeploy"
+              type="primary"
+              size="small"
+              :icon="VideoPlay"
+              @click="openTriggerDialog(activePipeline)"
+            >
               再次部署
             </el-button>
             <el-button size="small" :icon="Refresh" :loading="loadingRuns" @click="loadRuns(false)">刷新</el-button>
@@ -1626,7 +1639,7 @@ onUnmounted(() => {
             <el-table-column label="操作" width="110" align="right">
               <template #default="{ row }">
                 <el-button
-                  v-if="row.status === 'RUNNING' || row.status === 'WAITING'"
+                  v-if="canTriggerDeploy && (row.status === 'RUNNING' || row.status === 'WAITING')"
                   link
                   type="danger"
                   size="small"

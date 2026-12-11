@@ -209,7 +209,10 @@ async function handleSubmit() {
     burstConfetti()
     ElMessage.success('欢迎回来，' + (auth.user?.realName || username))
     await new Promise((resolve) => window.setTimeout(resolve, 680))
-    const redirect = typeof route.query.redirect === 'string' ? route.query.redirect : '/sprints'
+    const redirect =
+      typeof route.query.redirect === 'string' && route.query.redirect.startsWith('/')
+        ? route.query.redirect
+        : auth.getLandingPath()
     router.replace(redirect)
   } catch (err: unknown) {
     const e = err as { response?: { data?: { message?: string } } }

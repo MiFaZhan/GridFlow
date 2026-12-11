@@ -248,7 +248,7 @@ onBeforeUnmount(() => {
     >
       <template #actions>
         <el-button
-          v-if="auth.isAdmin"
+          v-if="auth.can('asset:domain:manage')"
           size="small"
           type="primary"
           :icon="Refresh"
@@ -257,7 +257,7 @@ onBeforeUnmount(() => {
         >
           {{ typeof activeSubject === 'number' ? '同步当前主体' : '一键同步阿里云' }}
         </el-button>
-        <el-button v-if="auth.isAdmin" size="small" :icon="Plus" @click="openCreateDomain">
+        <el-button v-if="auth.can('asset:domain:manage')" size="small" :icon="Plus" @click="openCreateDomain">
           手工登记域名
         </el-button>
       </template>
@@ -310,7 +310,7 @@ onBeforeUnmount(() => {
         </button>
 
         <el-button
-          v-if="auth.isAdmin"
+          v-if="auth.can('asset:cloud_account:manage')"
           size="small"
           link
           type="primary"
@@ -388,7 +388,7 @@ onBeforeUnmount(() => {
         <div v-else class="ledger-scroll" :class="{ 'is-dimmed': loading }">
           <table
             class="pm-grid-table pm-table-sticky-left pm-table-sticky-right"
-            :style="{ minWidth: auth.isAdmin ? '1096px' : '1020px' }"
+            :style="{ minWidth: auth.can('asset:domain:manage') ? '1096px' : '1020px' }"
           >
             <colgroup>
               <col style="width: 236px" />
@@ -397,7 +397,10 @@ onBeforeUnmount(() => {
               <col style="width: 128px" />
               <col style="width: 84px" />
               <col style="width: 144px" />
-              <col class="domain-actions-column" :class="{ 'has-admin-actions': auth.isAdmin }" />
+              <col
+                class="domain-actions-column"
+                :class="{ 'has-admin-actions': auth.can('asset:domain:manage') }"
+              />
             </colgroup>
 
             <thead>
@@ -428,7 +431,7 @@ onBeforeUnmount(() => {
                     <el-button v-if="hasActiveFilters" size="small" link type="primary" @click="resetFilters">
                       重置筛选条件
                     </el-button>
-                    <template v-else-if="auth.isAdmin">
+                    <template v-else-if="auth.can('asset:domain:manage')">
                       <el-button
                         v-if="apiEnabledAccounts.length > 0"
                         size="small"
@@ -440,7 +443,7 @@ onBeforeUnmount(() => {
                         立即同步阿里云域名
                       </el-button>
                       <el-button
-                        v-else
+                        v-else-if="auth.can('asset:cloud_account:manage')"
                         size="small"
                         type="primary"
                         :icon="Key"
@@ -621,10 +624,10 @@ onBeforeUnmount(() => {
                     >
                       NS校验
                     </el-button>
-                    <el-button v-if="auth.isAdmin" link type="primary" size="small" @click="openEditDomain(row)">
+                    <el-button v-if="auth.can('asset:domain:manage')" link type="primary" size="small" @click="openEditDomain(row)">
                       编辑
                     </el-button>
-                    <el-button v-if="auth.isAdmin" link type="danger" size="small" @click="handleDeleteDomain(row)">
+                    <el-button v-if="auth.can('asset:domain:manage')" link type="danger" size="small" @click="handleDeleteDomain(row)">
                       删除
                     </el-button>
                   </div>

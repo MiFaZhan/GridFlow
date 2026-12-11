@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
+import { useRoute } from 'vue-router'
 import dayjs from 'dayjs'
 import { DataAnalysis, Download, Filter, Search, Upload } from '@element-plus/icons-vue'
 import {
@@ -23,6 +24,7 @@ import ReportExportModal from '@/components/excel/ReportExportModal.vue'
 import CarryOverBadge from '@/components/common/CarryOverBadge.vue'
 import RichCellContent from '@/components/common/RichCellContent.vue'
 
+const route = useRoute()
 const auth = useAuthStore()
 const workspace = useWorkspaceStore()
 
@@ -57,11 +59,13 @@ const facets = ref<WorkItemPagedResponse['facets']>({
   months: []
 })
 
+const initialProjectId = Number(route.query.projectId)
+
 const filters = reactive({
   year: '',
   month: '',
   keyword: '',
-  projectIds: [] as number[],
+  projectIds: Number.isInteger(initialProjectId) && initialProjectId > 0 ? [initialProjectId] : ([] as number[]),
   moduleNames: [] as string[],
   types: [] as WorkItemType[],
   priorities: [] as WorkItemPriority[],
@@ -396,10 +400,10 @@ function formatShortTime(iso: string) {
           >
             {{ showBreakdown ? '收起分布统计' : '查看项目/成员统计' }}
           </el-button>
-          <el-button v-if="auth.isAdmin" size="small" :icon="Upload" @click="importVisible = true">
+          <el-button v-if="auth.can('work_item:import')" size="small" :icon="Upload" @click="importVisible = true">
             导入历史 Excel
           </el-button>
-          <el-button size="small" :icon="Download" @click="exportVisible = true">
+          <el-button v-if="auth.can('work_item:export')" size="small" :icon="Download" @click="exportVisible = true">
             导出 / 汇报
           </el-button>
         </div>

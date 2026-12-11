@@ -2,6 +2,7 @@ import crypto from 'node:crypto'
 import 'dotenv/config'
 import bcrypt from 'bcryptjs'
 import { PrismaClient, ProjectCategory, UserRole } from '@prisma/client'
+import { PRESET_ROLE_TEMPLATES } from '@proj-manager/shared'
 
 const prisma = new PrismaClient()
 
@@ -40,6 +41,47 @@ async function main() {
   } else {
     console.log(`Admin user already exists: ${admin.username} (${admin.realName})`)
   }
+
+  let superAdminRoleId: number | null = null
+  for (const tpl of PRESET_ROLE_TEMPLATES) {
+    const existing = await prisma.role.findUnique({ where: { code: tpl.code } })
+    const role =
+      existing ??
+      (await prisma.role.create({
+        data: {
+          code: tpl.code,
+          name: tpl.name,
+          description: tpl.description,
+          color: tpl.color,
+          isSystem: tpl.isSystem,
+          isSuperAdmin: tpl.isSuperAdmin,
+          sortOrder: tpl.sortOrder,
+          permissions:
+            tpl.isSuperAdmin || tpl.permissions.length === 0
+              ? undefined
+              : {
+                  createMany: {
+                    data: tpl.permissions.map((permissionCode) => ({ permissionCode })),
+                    skipDuplicates: true
+                  }
+                }
+        }
+      }))
+    if (tpl.isSuperAdmin) superAdminRoleId = role.id
+  }
+  await prisma.systemSetting.upsert({
+    where: { key: 'rbac.presets_seeded' },
+    update: { value: '1' },
+    create: { key: 'rbac.presets_seeded', value: '1' }
+  })
+  if (superAdminRoleId) {
+    await prisma.userRoleBinding.upsert({
+      where: { userId_roleId: { userId: admin.id, roleId: superAdminRoleId } },
+      update: {},
+      create: { userId: admin.id, roleId: superAdminRoleId }
+    })
+  }
+  console.log(`Seeded ${PRESET_ROLE_TEMPLATES.length} preset RBAC roles.`)
 
   for (let i = 0; i < DEFAULT_PROJECTS.length; i++) {
     const p = DEFAULT_PROJECTS[i]

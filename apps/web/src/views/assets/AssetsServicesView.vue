@@ -72,11 +72,11 @@ function openRedisDrawer(host?: string | null) {
       />
     </template>
 
-    <template #table="{ rows, edit, remove, canEdit, isAdmin, hasActiveFilters, resetFilters }">
+    <template #table="{ rows, edit, remove, canEdit, canDelete, hasActiveFilters, resetFilters }">
       <table
         class="pm-grid-table pm-table-sticky-left"
-        :class="{ 'pm-table-sticky-right': canEdit }"
-        :style="{ minWidth: canEdit ? '1066px' : '964px' }"
+        :class="{ 'pm-table-sticky-right': canEdit || canDelete }"
+        :style="{ minWidth: canEdit || canDelete ? '1066px' : '964px' }"
       >
         <colgroup>
           <col style="width: 196px" />
@@ -85,7 +85,7 @@ function openRedisDrawer(host?: string | null) {
           <col style="width: 188px" />
           <col style="width: 112px" />
           <col style="width: 188px" />
-          <col v-if="canEdit" style="width: 102px" />
+          <col v-if="canEdit || canDelete" style="width: 102px" />
         </colgroup>
 
         <thead>
@@ -96,13 +96,13 @@ function openRedisDrawer(host?: string | null) {
             <th>部署宿主机</th>
             <th>服务端口</th>
             <th>Redis 配置</th>
-            <th v-if="canEdit" style="text-align: right">操作</th>
+            <th v-if="canEdit || canDelete" style="text-align: right">操作</th>
           </tr>
         </thead>
 
         <tbody>
           <tr v-if="rows.length === 0">
-            <td :colspan="canEdit ? 7 : 6" class="asset-empty-td">
+            <td :colspan="canEdit || canDelete ? 7 : 6" class="asset-empty-td">
               <div class="text-sm font-medium text-slate-600">
                 {{ hasActiveFilters ? '当前筛选条件下没有匹配的服务记录' : '暂无服务与端口记录' }}
               </div>
@@ -213,10 +213,10 @@ function openRedisDrawer(host?: string | null) {
             </td>
 
             <!-- Actions -->
-            <td v-if="canEdit" class="pm-grid-cell" style="text-align: right">
+            <td v-if="canEdit || canDelete" class="pm-grid-cell" style="text-align: right">
               <div class="asset-action-group">
-                <el-button link type="primary" size="small" @click="edit(row)">编辑</el-button>
-                <el-button v-if="isAdmin" link type="danger" size="small" @click="remove(row)">
+                <el-button v-if="canEdit" link type="primary" size="small" @click="edit(row)">编辑</el-button>
+                <el-button v-if="canDelete" link type="danger" size="small" @click="remove(row)">
                   删除
                 </el-button>
               </div>

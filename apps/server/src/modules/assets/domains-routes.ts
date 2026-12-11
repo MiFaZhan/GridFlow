@@ -386,16 +386,18 @@ function summarizeRecordSnapshot(r: Pick<AlidnsRecordItem, 'rr' | 'type' | 'valu
 }
 
 export function registerDomainRoutes(app: FastifyInstance) {
-  const auth = { preHandler: app.authenticate }
-  const admin = { preHandler: app.requireAdmin }
+  const canViewDomain = { preHandler: [app.requirePermission('asset:domain:view')] }
+  const canManageDomain = { preHandler: [app.requirePermission('asset:domain:manage')] }
+  const canManageDns = { preHandler: [app.requirePermission('asset:dns:manage')] }
+  const canManageCloud = { preHandler: [app.requirePermission('asset:cloud_account:manage')] }
 
-  // 1) 阿里云最小权限 RAM 策略模板（仅管理员）
-  app.get('/cloud-accounts/aliyun-policy', admin, async () => ({
+  // 1) 阿里云最小权限 RAM 策略模板
+  app.get('/cloud-accounts/aliyun-policy', canManageCloud, async () => ({
     policyJson: ALIYUN_MIN_RAM_POLICY_JSON
   }))
 
-  // 2) 配置云账号阿里云 OpenAPI 凭据与主体级只读锁（仅管理员）
-  app.patch('/cloud-accounts/:id/api-config', admin, async (req) => {
+  // 2) 配置云账号阿里云 OpenAPI 凭据与主体级只读锁
+  app.patch('/cloud-accounts/:id/api-config', canManageCloud, async (req) => {
     const id = idParam(req.params)
     const input = apiConfigSchema.parse(req.body)
     return prisma.$transaction(async (tx) => {
@@ -466,7 +468,7 @@ export function registerDomainRoutes(app: FastifyInstance) {
   })
 
   // 3) 测试云账号阿里云 OpenAPI 连通性与 RAM 权限（仅管理员）
-  app.post('/cloud-accounts/:id/test-api', admin, async (req) => {
+  app.post('/cloud-accounts/:id/test-api', canManageCloud, async (req) => {
     const id = idParam(req.params)
     const body = testApiSchema.parse(req.body ?? {})
     const account = await prisma.assetCloudAccount.findUniqueOrThrow({ where: { id } })
@@ -488,7 +490,7 @@ export function registerDomainRoutes(app: FastifyInstance) {
   })
 
   // 4) 获取域名所属主体摘要列表（全员可用，严格不含登录账号与密钥）
-  app.get('/domains/accounts', auth, async () => {
+  app.get('/domains/accounts', canViewDomain, async () => {
     const accounts = await prisma.assetCloudAccount.findMany({
       where: { provider: '阿里云' },
       select: {
@@ -518,7 +520,7 @@ export function registerDomainRoutes(app: FastifyInstance) {
   })
 
   // 5) 域名列表（全员可用）
-  app.get('/domains', auth, async (req) => {
+  app.get('/domains', canViewDomain, async (req) => {
     const q = z
       .object({
         keyword: keywordSchema,
@@ -579,7 +581,7 @@ export function registerDomainRoutes(app: FastifyInstance) {
   })
 
   // 6) 手工新增域名（仅管理员）
-  app.post('/domains', admin, async (req) => {
+  app.post('/domains', canManageDomain, async (req) => {
     const p = manualDomainCreateSchema.parse(req.body)
     return prisma.$transaction(async (tx) => {
       if (p.cloudAccountId) {
@@ -613,7 +615,7 @@ export function registerDomainRoutes(app: FastifyInstance) {
   })
 
   // 7) 编辑域名本地业务属性与单域名只读锁（仅管理员）
-  app.patch('/domains/:id', admin, async (req) => {
+  app.patch('/domains/:id', canManageDomain, async (req) => {
     const id = idParam(req.params)
     const p = domainPatchSchema.parse(req.body)
     return prisma.$transaction(async (tx) => {
@@ -652,7 +654,7 @@ export function registerDomainRoutes(app: FastifyInstance) {
   })
 
   // 8) 删除域名台账记录（仅管理员，仅删本地台账，不影响阿里云）
-  app.delete('/domains/:id', admin, async (req) => {
+  app.delete('/domains/:id', canManageDomain, async (req) => {
     const id = idParam(req.params)
     await prisma.$transaction(async (tx) => {
       const row = await tx.assetDomain.delete({ where: { id } })
@@ -670,7 +672,7 @@ export function registerDomainRoutes(app: FastifyInstance) {
   })
 
   // 9) 同步阿里云域名列表（全主体或指定主体，仅管理员）
-  app.post('/domains/sync', admin, async (req) => {
+  app.post('/domains/sync', canManageDomain, async (req) => {
     const body = z.object({ cloudAccountId: z.coerce.number().int().positive().optional() }).parse(req.body ?? {})
 
     const accounts = await prisma.assetCloudAccount.findMany({
@@ -719,7 +721,7 @@ export function registerDomainRoutes(app: FastifyInstance) {
   })
 
   // 10) 公网 NS 归属实时校验（全员可用）
-  app.post('/domains/:id/check-ns', auth, async (req) => {
+  app.post('/domains/:id/check-ns', canViewDomain, async (req) => {
     const id = idParam(req.params)
     const domain = await prisma.assetDomain.findUniqueOrThrow({ where: { id } })
     const expectedNs = parseDnsServers(domain.dnsServersJson)
@@ -727,7 +729,7 @@ export function registerDomainRoutes(app: FastifyInstance) {
   })
 
   // 11) 单条解析记录公网生效探活（全员可用）
-  app.post('/domains/:id/probe-record', auth, async (req) => {
+  app.post('/domains/:id/probe-record', canViewDomain, async (req) => {
     const id = idParam(req.params)
     const input = probeRecordSchema.parse(req.body)
     const domain = await prisma.assetDomain.findUniqueOrThrow({ where: { id } })
@@ -742,7 +744,7 @@ export function registerDomainRoutes(app: FastifyInstance) {
   })
 
   // 12) 实时查询某域名的阿里云解析记录（全员可用，自动联动服务器 IP）
-  app.get('/domains/:id/records', auth, async (req) => {
+  app.get('/domains/:id/records', canViewDomain, async (req) => {
     const id = idParam(req.params)
     const q = z
       .object({
@@ -812,7 +814,7 @@ export function registerDomainRoutes(app: FastifyInstance) {
   })
 
   // 13) 新增阿里云解析记录（全员可用，受主体/域名只读锁保护）
-  app.post('/domains/:id/records', auth, async (req) => {
+  app.post('/domains/:id/records', canManageDns, async (req) => {
     const id = idParam(req.params)
     const raw = dnsRecordInputSchema.parse(req.body)
     const { domain, cloudAccount, creds } = await resolveManagedDomain(id, true)
@@ -863,7 +865,7 @@ export function registerDomainRoutes(app: FastifyInstance) {
   })
 
   // 14) 修改阿里云解析记录（全员可用，先查旧值并校验归属当前域名）
-  app.patch('/domains/:id/records/:recordId', auth, async (req) => {
+  app.patch('/domains/:id/records/:recordId', canManageDns, async (req) => {
     const id = idParam(req.params)
     const { recordId } = z.object({ recordId: z.string().trim().min(1).max(64) }).parse(req.params)
     const raw = dnsRecordInputSchema.parse(req.body)
@@ -935,7 +937,7 @@ export function registerDomainRoutes(app: FastifyInstance) {
   })
 
   // 15) 启用 / 暂停解析记录（全员可用，受只读锁保护）
-  app.patch('/domains/:id/records/:recordId/status', auth, async (req) => {
+  app.patch('/domains/:id/records/:recordId/status', canManageDns, async (req) => {
     const id = idParam(req.params)
     const { recordId } = z.object({ recordId: z.string().trim().min(1).max(64) }).parse(req.params)
     const { status } = dnsStatusSchema.parse(req.body)
@@ -969,7 +971,7 @@ export function registerDomainRoutes(app: FastifyInstance) {
   })
 
   // 16) 删除阿里云解析记录（全员可用，受只读锁保护）
-  app.delete('/domains/:id/records/:recordId', auth, async (req) => {
+  app.delete('/domains/:id/records/:recordId', canManageDns, async (req) => {
     const id = idParam(req.params)
     const { recordId } = z.object({ recordId: z.string().trim().min(1).max(64) }).parse(req.params)
     const { domain, cloudAccount, creds } = await resolveManagedDomain(id, true)

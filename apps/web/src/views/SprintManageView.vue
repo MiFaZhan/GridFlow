@@ -258,8 +258,10 @@ function openCarryOver(sp: SprintDTO) {
   carryOverVisible.value = true
 }
 
+const canManageSprint = computed(() => auth.can('sprint:manage'))
+
 async function handleStatusChange(sp: SprintDTO, nextStatus: SprintStatus) {
-  if (!auth.isAdmin || sp.status === nextStatus || updatingStatusId.value === sp.id) return
+  if (!canManageSprint.value || sp.status === nextStatus || updatingStatusId.value === sp.id) return
   updatingStatusId.value = sp.id
   try {
     await sprintApi.update(sp.id, { status: nextStatus })
@@ -281,7 +283,7 @@ async function handleCarryOverCompleted() {
 }
 
 async function handleDeleteClick(sp: SprintDTO) {
-  if (!auth.isAdmin) return
+  if (!canManageSprint.value) return
   const itemCount = sp.stats?.total ?? 0
 
   if (itemCount === 0) {
@@ -343,7 +345,7 @@ async function handleManualRefresh() {
           <div class="flex items-center gap-2.5">
             <h1 class="text-lg font-bold m-0 text-slate-900">迭代管理</h1>
             <span class="role-badge">
-              {{ auth.isAdmin ? '状态流转 · 编辑更新 · 安全删除' : '统计概览 · 只读' }}
+              {{ canManageSprint ? '状态流转 · 编辑更新 · 安全删除' : '统计概览 · 只读' }}
             </span>
             <span class="manage-kicker">SPRINT CONTROL</span>
           </div>
@@ -357,7 +359,7 @@ async function handleManualRefresh() {
             刷新
           </el-button>
           <el-button
-            v-if="auth.isAdmin"
+            v-if="canManageSprint"
             size="small"
             type="primary"
             :icon="Plus"
@@ -504,7 +506,7 @@ async function handleManualRefresh() {
         <div v-else class="ledger-scroll" :class="{ 'is-dimmed': loading }">
           <table
             class="pm-grid-table pm-table-sticky-left pm-table-sticky-right"
-            :style="{ minWidth: auth.isAdmin ? '1438px' : '1324px' }"
+            :style="{ minWidth: canManageSprint ? '1438px' : '1324px' }"
           >
             <colgroup>
               <col style="width: 240px" />
@@ -518,7 +520,7 @@ async function handleManualRefresh() {
               <col style="width: 68px" />
               <col style="width: 68px" />
               <col style="width: 148px" />
-              <col :style="{ width: auth.isAdmin ? '210px' : '96px' }" />
+              <col :style="{ width: canManageSprint ? '210px' : '96px' }" />
             </colgroup>
 
             <thead>
@@ -565,7 +567,7 @@ async function handleManualRefresh() {
                       重置筛选条件
                     </el-button>
                     <el-button
-                      v-else-if="auth.isAdmin"
+                      v-else-if="canManageSprint"
                       size="small"
                       type="primary"
                       :icon="Plus"
@@ -625,7 +627,7 @@ async function handleManualRefresh() {
                 <!-- Status (Inline switchable for Admin) -->
                 <td class="pm-grid-cell">
                   <el-dropdown
-                    v-if="auth.isAdmin"
+                    v-if="canManageSprint"
                     trigger="click"
                     :disabled="updatingStatusId === sp.id"
                     @command="(cmd: SprintStatus) => handleStatusChange(sp, cmd)"
@@ -795,7 +797,7 @@ async function handleManualRefresh() {
                     <el-button size="small" link type="primary" @click="goToSprintBoard(sp)">
                       看板
                     </el-button>
-                    <template v-if="auth.isAdmin">
+                    <template v-if="canManageSprint">
                       <el-button size="small" link :icon="Edit" @click="openEditSprint(sp)">
                         编辑
                       </el-button>
@@ -829,7 +831,7 @@ async function handleManualRefresh() {
         <!-- Pagination Footer -->
         <div class="ledger-footer">
           <span class="text-xs text-slate-500">
-            <template v-if="auth.isAdmin">点击状态标签可快捷切换状态 · </template>
+            <template v-if="canManageSprint">点击状态标签可快捷切换状态 · </template>
             共 <strong class="font-mono-code text-slate-800">{{ pagination.total }}</strong> 个迭代
           </span>
           <el-pagination

@@ -26,8 +26,9 @@ const emit = defineEmits<{
 const auth = useAuthStore()
 const workspace = useWorkspaceStore()
 
+const canManageAll = computed(() => auth.can('work_item:manage_all'))
 const assignableUsers = computed(() =>
-  auth.isAdmin ? workspace.users : auth.user ? [auth.user] : []
+  canManageAll.value ? workspace.users : auth.user ? [auth.user] : []
 )
 
 const rawText = ref('')
@@ -47,7 +48,7 @@ watch(
     if (open) {
       defaults.projectId = defaults.projectId || workspace.projects[0]?.id || 0
       defaults.sprintId = props.defaultSprintId ?? null
-      if (!auth.isAdmin) {
+      if (!canManageAll.value) {
         defaults.ownerId = auth.user?.id ?? null
       }
     }
@@ -108,7 +109,7 @@ const parsedRows = computed<ParsedRow[]>(() => {
             priority = PRIORITY_LABEL_TO_ENUM[col.toUpperCase()]
           } else if (userByName.has(cleanedOwner)) {
             const u = userByName.get(cleanedOwner)!
-            if (auth.isAdmin || u.id === auth.user?.id) {
+            if (canManageAll.value || u.id === auth.user?.id) {
               ownerId = u.id
               ownerName = u.realName
             } else {
@@ -209,7 +210,7 @@ async function handleSubmit() {
             <el-option
               v-for="u in assignableUsers"
               :key="u.id"
-              :label="auth.isAdmin ? u.realName : `${u.realName}（本人）`"
+              :label="canManageAll ? u.realName : `${u.realName}（本人）`"
               :value="u.id"
             />
           </el-select>

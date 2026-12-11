@@ -264,16 +264,27 @@ function clearFilters() {
           </p>
         </div>
         <div class="backlog-actions">
-          <el-button size="small" :icon="DocumentCopy" @click="pasteVisible = true">
+          <el-button
+            v-if="auth.canAny(['work_item:write', 'work_item:manage_all'])"
+            size="small"
+            :icon="DocumentCopy"
+            @click="pasteVisible = true"
+          >
             粘贴建行
           </el-button>
-          <el-button v-if="auth.isAdmin" size="small" :icon="Upload" @click="importVisible = true">
+          <el-button v-if="auth.can('work_item:import')" size="small" :icon="Upload" @click="importVisible = true">
             导入 Excel
           </el-button>
-          <el-button size="small" :icon="Download" @click="exportVisible = true">
+          <el-button v-if="auth.can('work_item:export')" size="small" :icon="Download" @click="exportVisible = true">
             导出 / 摘要
           </el-button>
-          <el-button size="small" type="primary" :icon="Plus" @click="gridRef?.openTopDraft()">
+          <el-button
+            v-if="auth.canAny(['work_item:write', 'work_item:manage_all'])"
+            size="small"
+            type="primary"
+            :icon="Plus"
+            @click="gridRef?.openTopDraft()"
+          >
             新增待办
           </el-button>
         </div>
@@ -442,18 +453,24 @@ function clearFilters() {
         :group-mode="groupMode"
         :default-sprint-id="null"
         :show-sprint-column="true"
+        :readonly="!auth.canAny(['work_item:write', 'work_item:manage_all'])"
         :density="density"
         @refresh="loadItems"
         @item-updated="handleItemUpdated"
         @item-created="handleItemCreated"
         @item-deleted="handleItemDeleted"
         @open-detail="openDetail"
-        @open-paste="pasteVisible = true"
+        @open-paste="auth.canAny(['work_item:write', 'work_item:manage_all']) && (pasteVisible = true)"
       />
     </div>
 
     <InlinePasteModal v-model="pasteVisible" :default-sprint-id="null" @created="loadItems" />
-    <WorkItemDrawer v-model="drawerVisible" :item="activeItem" @updated="handleItemUpdated" />
+    <WorkItemDrawer
+      v-model="drawerVisible"
+      :item="activeItem"
+      :readonly="!auth.canAny(['work_item:write', 'work_item:manage_all'])"
+      @updated="handleItemUpdated"
+    />
     <ExcelImportModal v-model="importVisible" @imported="handleImported" />
     <ReportExportModal
       v-model="exportVisible"

@@ -364,7 +364,7 @@ async function handleCommit() {
         新建成员账号 <strong>{{ commitSummary.createdMembers }}</strong> 个
       </div>
       <p v-if="commitSummary.createdMembers > 0" class="text-xs text-slate-500">
-        新建成员的初始登录密码为 <code class="font-mono-code bg-slate-100 px-1.5 py-0.5 rounded">{{ commitSummary.defaultMemberPassword }}</code>，可在「基础管理 → 团队成员」中查看账号或重置密码。
+        新建成员的初始登录密码为 <code class="font-mono-code bg-slate-100 px-1.5 py-0.5 rounded">{{ commitSummary.defaultMemberPassword }}</code>，可在「系统管理 → 团队成员」中查看账号或重置密码。
       </p>
     </div>
 

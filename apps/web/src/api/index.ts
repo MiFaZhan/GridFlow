@@ -9,14 +9,20 @@ import type {
   LoginLogSummaryDTO,
   LoginType,
   OperationLogPagedResponse,
+  PermissionCode,
   ProjectCategory,
   ProjectDTO,
+  RoleDTO,
+  RoleMemberDTO,
   SprintDeleteWorkItemAction,
   SprintDTO,
   SprintPagedResponse,
   SprintStatus,
+  StorageObsConfigItemDTO,
+  StorageObsConfigUpsertPayload,
   UploadedImageDTO,
   UserDTO,
+  UserEffectivePermissionsDTO,
   UserRole,
   WorkItemDTO,
   WorkItemLogDTO,
@@ -30,6 +36,8 @@ import type {
   YunxiaoCodeGroupDTO,
   YunxiaoCommitDTO,
   YunxiaoEnterpriseConfigDTO,
+  YunxiaoEnterpriseConfigItemDTO,
+  YunxiaoEnterpriseConfigUpsertPayload,
   YunxiaoOrganizationDTO,
   YunxiaoPipelineDetailDTO,
   YunxiaoPipelineDTO,
@@ -80,7 +88,8 @@ export const userApi = {
     username?: string
     realName: string
     password?: string
-    role: UserRole
+    role?: UserRole
+    roleIds?: number[]
     kind?: 'HUMAN' | 'AGENT'
   }) {
     const { data } = await apiClient.post<{ user: UserDTO; initialPassword: string }>(
@@ -95,6 +104,7 @@ export const userApi = {
       username?: string
       realName?: string
       role?: UserRole
+      roleIds?: number[]
       kind?: 'HUMAN' | 'AGENT'
       isActive?: boolean
     }
@@ -102,11 +112,75 @@ export const userApi = {
     const { data } = await apiClient.patch<{ user: UserDTO }>(`/users/${id}`, payload)
     return data.user
   },
+  async getPermissions(id: number) {
+    const { data } = await apiClient.get<UserEffectivePermissionsDTO>(`/users/${id}/permissions`)
+    return data
+  },
   async resetPassword(id: number, password?: string) {
     const { data } = await apiClient.post<{ message: string; newPassword: string }>(
       `/users/${id}/reset-password`,
       password ? { password } : {}
     )
+    return data
+  }
+}
+
+// Roles & RBAC Permissions
+export const roleApi = {
+  async list() {
+    const { data } = await apiClient.get<{ items: RoleDTO[] }>('/roles')
+    return data.items
+  },
+  async create(payload: {
+    name: string
+    code?: string
+    description?: string | null
+    color?: string
+    sortOrder?: number
+    copyFromRoleId?: number | null
+    permissions?: PermissionCode[]
+  }) {
+    const { data } = await apiClient.post<{ role: RoleDTO }>('/roles', payload)
+    return data.role
+  },
+  async update(
+    id: number,
+    payload: {
+      name?: string
+      description?: string | null
+      color?: string
+      sortOrder?: number
+    }
+  ) {
+    const { data } = await apiClient.patch<{ role: RoleDTO }>(`/roles/${id}`, payload)
+    return data.role
+  },
+  async updatePermissions(id: number, permissions: PermissionCode[]) {
+    const { data } = await apiClient.put<{ role: RoleDTO }>(`/roles/${id}/permissions`, {
+      permissions
+    })
+    return data.role
+  },
+  async resetDefault(id: number) {
+    const { data } = await apiClient.post<{ role: RoleDTO }>(`/roles/${id}/reset-default`)
+    return data.role
+  },
+  async remove(id: number) {
+    const { data } = await apiClient.delete<{ message: string }>(`/roles/${id}`)
+    return data
+  },
+  async listMembers(id: number) {
+    const { data } = await apiClient.get<{ items: RoleMemberDTO[] }>(`/roles/${id}/members`)
+    return data.items
+  },
+  async addMembers(id: number, userIds: number[]) {
+    const { data } = await apiClient.post<{ addedCount: number }>(`/roles/${id}/members`, {
+      userIds
+    })
+    return data
+  },
+  async removeMember(id: number, userId: number) {
+    const { data } = await apiClient.delete<{ message: string }>(`/roles/${id}/members/${userId}`)
     return data
   }
 }
@@ -387,6 +461,10 @@ function serializeWorkItemParams(params: WorkItemQueryParams) {
 }
 
 export const workItemApi = {
+  async get(id: number) {
+    const { data } = await apiClient.get<{ item: WorkItemDTO }>(`/work-items/${id}`)
+    return data.item
+  },
   async list(params: WorkItemQueryParams = {}) {
     const query = serializeWorkItemParams(params)
     const { data } = await apiClient.get<{ items: WorkItemDTO[] }>('/work-items', { params: query })
@@ -639,6 +717,34 @@ export const yunxiaoApi = {
     )
     return data.config
   },
+  async listConfigs() {
+    const { data } = await apiClient.get<{ items: YunxiaoEnterpriseConfigItemDTO[] }>('/yunxiao/configs')
+    return data.items
+  },
+  async createConfig(payload: YunxiaoEnterpriseConfigUpsertPayload) {
+    const { data } = await apiClient.post<{ item: YunxiaoEnterpriseConfigItemDTO }>(
+      '/yunxiao/configs',
+      payload
+    )
+    return data.item
+  },
+  async updateConfigItem(id: number, payload: Partial<YunxiaoEnterpriseConfigUpsertPayload>) {
+    const { data } = await apiClient.patch<{ item: YunxiaoEnterpriseConfigItemDTO }>(
+      `/yunxiao/configs/${id}`,
+      payload
+    )
+    return data.item
+  },
+  async setPrimaryConfig(id: number) {
+    const { data } = await apiClient.post<{ item: YunxiaoEnterpriseConfigItemDTO }>(
+      `/yunxiao/configs/${id}/set-primary`
+    )
+    return data.item
+  },
+  async deleteConfigItem(id: number) {
+    const { data } = await apiClient.delete<{ message: string }>(`/yunxiao/configs/${id}`)
+    return data
+  },
   async verifyBinding(token: string) {
     const { data } = await apiClient.post<{
       profile: YunxiaoUserProfileDTO
@@ -836,6 +942,41 @@ export const yunxiaoApi = {
 
 // Huawei OBS Object Storage & Image Upload
 export const storageApi = {
+  async listObsConfigs() {
+    const { data } = await apiClient.get<{ items: StorageObsConfigItemDTO[] }>('/storage/obs/configs')
+    return data.items
+  },
+  async createObsConfig(payload: StorageObsConfigUpsertPayload) {
+    const { data } = await apiClient.post<{ item: StorageObsConfigItemDTO }>(
+      '/storage/obs/configs',
+      payload
+    )
+    return data.item
+  },
+  async updateObsConfigItem(id: number, payload: Partial<StorageObsConfigUpsertPayload>) {
+    const { data } = await apiClient.patch<{ item: StorageObsConfigItemDTO }>(
+      `/storage/obs/configs/${id}`,
+      payload
+    )
+    return data.item
+  },
+  async setPrimaryObsConfig(id: number) {
+    const { data } = await apiClient.post<{ item: StorageObsConfigItemDTO }>(
+      `/storage/obs/configs/${id}/set-primary`
+    )
+    return data.item
+  },
+  async testObsConfigItem(id: number) {
+    const { data } = await apiClient.post<{
+      result: HuaweiObsTestResultDTO
+      item: StorageObsConfigItemDTO
+    }>(`/storage/obs/configs/${id}/test`, {}, { timeout: 30000 })
+    return data
+  },
+  async deleteObsConfigItem(id: number) {
+    const { data } = await apiClient.delete<{ message: string }>(`/storage/obs/configs/${id}`)
+    return data
+  },
   async getObsConfig() {
     const { data } = await apiClient.get<{ config: HuaweiObsConfigDTO }>('/storage/obs/config')
     return data.config
@@ -851,6 +992,7 @@ export const storageApi = {
     return data.config
   },
   async testObsConfig(payload: {
+    configId?: number
     endpoint?: string
     bucket?: string
     pathPrefix?: string

@@ -6,29 +6,38 @@ import {
   Box,
   Calendar,
   Cellphone,
+  ChatDotRound,
   Coin,
   Collection,
   Connection,
   DataAnalysis,
   Expand,
+  Files,
   Fold,
   FolderOpened,
   Key,
   Link,
   List,
+  Lock,
   Management,
+  Menu,
   Monitor,
+  MostlyCloudy,
   Operation,
   Promotion,
   Search,
   Setting,
+  Share,
   SwitchButton,
   Tickets,
-  Tools
+  Tools,
+  User
 } from '@element-plus/icons-vue'
+import { ASSET_READ_PERMISSIONS, type PermissionCode } from '@proj-manager/shared'
 import { useAuthStore } from '@/stores/auth'
 import { useWorkspaceStore } from '@/stores/workspace'
 import { useAssetsStore } from '@/stores/assets'
+import { useFeedbackStore } from '@/stores/feedback'
 import { navigatingTo, prefetchRoute } from '@/router'
 import CommandPalette from '@/components/common/CommandPalette.vue'
 import gridflowLogo from '@/assets/gridflow-logo.svg'
@@ -38,6 +47,7 @@ interface NavChild {
   path: string
   label: string
   icon: Component
+  permission?: PermissionCode
 }
 
 interface NavGroup {
@@ -91,51 +101,69 @@ watch(collapsed, (val) => {
 })
 
 const assets = useAssetsStore()
-const navGroups = computed<NavGroup[]>(() => [
-  {
-    key: 'project',
-    label: '项目管理',
-    icon: Management,
-    children: [
-      { name: 'sprints', path: '/sprints', label: '双周迭代', icon: Calendar },
-      { name: 'backlog', path: '/backlog', label: '产品待办', icon: Collection },
-      { name: 'sprint-manage', path: '/sprint-manage', label: '迭代管理', icon: Operation },
-      { name: 'requirements', path: '/requirements', label: '需求列表', icon: List },
-      { name: 'analytics', path: '/analytics', label: '迭代统计', icon: DataAnalysis }
-    ]
-  },
-  {
-    key: 'devops',
-    label: '研发交付',
-    icon: Box,
-    showYunxiaoStatus: true,
-    children: [
-      { name: 'code-repos', path: '/code-repos', label: '代码管理', icon: FolderOpened },
-      { name: 'deployments', path: '/deployments', label: '服务部署', icon: Promotion }
-    ]
-  },
-  {
-    key: 'assets',
-    label: '资源台账',
-    icon: Coin,
-    children: [
-      { name: 'assets-servers', path: '/assets/servers', label: '服务器与面板', icon: Monitor },
-      { name: 'assets-services', path: '/assets/services', label: '服务与端口', icon: Connection },
-      { name: 'assets-miniprograms', path: '/assets/miniprograms', label: '微信小程序', icon: Cellphone },
-      { name: 'assets-domains', path: '/assets/domains', label: '域名与解析', icon: Link },
-      ...(auth.isAdmin ? [{ name: 'assets-cloud-accounts', path: '/assets/cloud-accounts', label: '云账号', icon: Key }] : [])
-    ]
-  },
-  {
-    key: 'system',
-    label: '系统管理',
-    icon: Tools,
-    children: [
-      { name: 'settings', path: '/settings', label: '基础管理', icon: Setting },
-      ...(auth.isAdmin ? [{ name: 'system-login-logs', path: '/system/login-logs', label: '登录日志', icon: Tickets }] : [])
-    ]
-  }
-])
+const feedbackStore = useFeedbackStore()
+const navGroups = computed<NavGroup[]>(() => {
+  const allGroups: NavGroup[] = [
+    {
+      key: 'project',
+      label: '项目管理',
+      icon: Management,
+      children: [
+        { name: 'customer-feedback', path: '/customer-feedback', label: '客户反馈', icon: ChatDotRound, permission: 'feedback:view' },
+        { name: 'sprints', path: '/sprints', label: '双周迭代', icon: Calendar, permission: 'project:sprints:view' },
+        { name: 'backlog', path: '/backlog', label: '产品待办', icon: Collection, permission: 'project:backlog:view' },
+        { name: 'sprint-manage', path: '/sprint-manage', label: '迭代管理', icon: Operation, permission: 'project:sprint_manage:view' },
+        { name: 'requirements', path: '/requirements', label: '需求列表', icon: List, permission: 'project:requirements:view' },
+        { name: 'analytics', path: '/analytics', label: '迭代统计', icon: DataAnalysis, permission: 'project:analytics:view' }
+      ]
+    },
+    {
+      key: 'devops',
+      label: '研发交付',
+      icon: Box,
+      showYunxiaoStatus: true,
+      children: [
+        { name: 'code-repos', path: '/code-repos', label: '代码管理', icon: FolderOpened, permission: 'devops:repo:view' },
+        { name: 'deployments', path: '/deployments', label: '服务部署', icon: Promotion, permission: 'devops:deploy:view' }
+      ]
+    },
+    {
+      key: 'assets',
+      label: '资源台账',
+      icon: Coin,
+      children: [
+        { name: 'assets-servers', path: '/assets/servers', label: '服务器与面板', icon: Monitor, permission: 'asset:server:view' },
+        { name: 'assets-services', path: '/assets/services', label: '服务与端口', icon: Connection, permission: 'asset:service:view' },
+        { name: 'assets-miniprograms', path: '/assets/miniprograms', label: '微信小程序', icon: Cellphone, permission: 'asset:miniprogram:view' },
+        { name: 'assets-domains', path: '/assets/domains', label: '域名与解析', icon: Link, permission: 'asset:domain:view' },
+        { name: 'assets-cloud-accounts', path: '/assets/cloud-accounts', label: '云账号', icon: Key, permission: 'asset:cloud_account:view' }
+      ]
+    },
+    {
+      key: 'system',
+      label: '系统管理',
+      icon: Tools,
+      children: [
+        { name: 'system-projects', path: '/system/projects', label: '项目与客户线', icon: Files, permission: 'system:project:manage' },
+        { name: 'system-users', path: '/system/users', label: '团队成员', icon: User, permission: 'system:user:view' },
+        { name: 'system-roles', path: '/system/roles', label: '角色与权限', icon: Lock, permission: 'system:role:manage' },
+        { name: 'system-yunxiao', path: '/system/yunxiao', label: '云效企业配置', icon: Share, permission: 'system:yunxiao:manage' },
+        { name: 'system-storage', path: '/system/storage', label: '对象存储', icon: MostlyCloudy, permission: 'system:storage:manage' },
+        { name: 'system-work-item-meta', path: '/system/work-item-meta', label: '工作项类型与状态', icon: Menu, permission: 'system:project:manage' },
+        { name: 'system-login-logs', path: '/system/login-logs', label: '登录日志', icon: Tickets, permission: 'system:log:view' },
+        { name: 'system-api-tokens', path: '/system/api-tokens', label: 'API 令牌', icon: Key },
+        { name: 'system-profile', path: '/system/profile', label: '个人设置', icon: Setting }
+      ]
+    }
+  ]
+
+  return allGroups
+    .map((g) => ({
+      ...g,
+      children: g.children.filter((item) => !item.permission || auth.can(item.permission))
+    }))
+    .filter((g) => g.children.length > 0)
+})
 
 const openGroups = reactive<Record<NavGroup['key'], boolean>>(readSavedGroups())
 
@@ -159,6 +187,10 @@ function isGroupActive(group: NavGroup): boolean {
 }
 
 function warning(name: string) {
+  if (name === 'customer-feedback') {
+    const pending = feedbackStore.summary?.pendingCount ?? 0
+    return pending > 0 ? { count: pending, danger: false, title: `${pending} 条客户反馈待确认` } : null
+  }
   const summary = assets.summary
   const counts =
     name === 'assets-servers'
@@ -168,7 +200,13 @@ function warning(name: string) {
         : name === 'assets-domains'
           ? summary?.domains
           : null
-  return counts && { count: counts.expiringCount + counts.expiredCount, danger: counts.expiredCount > 0 }
+  return (
+    counts && {
+      count: counts.expiringCount + counts.expiredCount,
+      danger: counts.expiredCount > 0,
+      title: `${counts.expiringCount + counts.expiredCount} 项到期预警`
+    }
+  )
 }
 
 function toggleGroup(key: NavGroup['key']) {
@@ -207,7 +245,15 @@ function handleSidebarShortcut(event: KeyboardEvent) {
 onMounted(async () => {
   window.addEventListener('keydown', handleSidebarShortcut)
   try {
-    await Promise.all([auth.fetchMe(), workspace.refreshAll(), assets.refreshSummary()])
+    await auth.fetchMe()
+    const tasks: Array<Promise<unknown>> = [workspace.refreshAll()]
+    if (auth.canAny(ASSET_READ_PERMISSIONS)) {
+      tasks.push(assets.refreshSummary())
+    }
+    if (auth.can('feedback:view')) {
+      tasks.push(feedbackStore.refreshSummary())
+    }
+    await Promise.all(tasks)
   } catch {
     // handled by interceptor
   }
@@ -217,9 +263,9 @@ onBeforeUnmount(() => {
   window.removeEventListener('keydown', handleSidebarShortcut)
 })
 
-function goToSettings() {
+function goToProfile() {
   userPopoverOpen.value = false
-  router.push('/settings')
+  router.push('/system/profile')
 }
 
 function handleLogout() {
@@ -331,7 +377,7 @@ function handleLogout() {
                     v-if="warning(item.name)?.count"
                     class="nav-warn-badge font-mono-code"
                     :class="warning(item.name)?.danger ? 'is-danger' : 'is-warning'"
-                    :title="`${warning(item.name)?.count} 项到期预警`"
+                    :title="warning(item.name)?.title"
                   >
                     {{ warning(item.name)?.count }}
                   </span>
@@ -405,13 +451,13 @@ function handleLogout() {
               <div class="user-meta">
                 <div class="user-name">{{ auth.user?.realName || '用户' }}</div>
                 <div class="user-role">
-                  {{ auth.isAdmin ? '管理员' : '研发成员' }}
+                  {{ auth.roleNamesLabel }}
                   <span v-if="auth.user?.username" class="font-mono-code"> · {{ auth.user.username }}</span>
                 </div>
               </div>
             </div>
             <div class="collapsed-user-actions">
-              <button type="button" class="collapsed-menu-btn" @click="goToSettings">
+              <button type="button" class="collapsed-menu-btn" @click="goToProfile">
                 <el-icon :size="14"><Setting /></el-icon>
                 <span>个人设置</span>
               </button>
@@ -423,14 +469,21 @@ function handleLogout() {
           </div>
         </el-popover>
 
-        <div v-else class="user-chip" :title="`${auth.user?.realName} (${auth.user?.username})`">
-          <div class="user-avatar">
-            {{ (auth.user?.realName || 'U').slice(0, 1) }}
-          </div>
-          <div class="user-meta">
-            <div class="user-name">{{ auth.user?.realName || '用户' }}</div>
-            <div class="user-role">{{ auth.isAdmin ? '管理员' : '研发成员' }}</div>
-          </div>
+        <div v-else class="user-chip">
+          <button
+            type="button"
+            class="user-profile-link"
+            :title="`${auth.user?.realName} (${auth.user?.username}) · 点击进入个人设置`"
+            @click="goToProfile"
+          >
+            <div class="user-avatar">
+              {{ (auth.user?.realName || 'U').slice(0, 1) }}
+            </div>
+            <div class="user-meta">
+              <div class="user-name">{{ auth.user?.realName || '用户' }}</div>
+              <div class="user-role" :title="auth.roleNamesLabel">{{ auth.roleNamesLabel }}</div>
+            </div>
+          </button>
           <el-popconfirm
             title="确定退出当前账号吗？"
             confirm-button-text="退出登录"
@@ -850,9 +903,29 @@ function handleLogout() {
 .user-chip {
   display: flex;
   align-items: center;
-  gap: 10px;
-  padding: 6px 8px;
+  gap: 6px;
+  padding: 4px 6px;
   border-radius: 8px;
+}
+
+.user-profile-link {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 2px 4px;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  text-align: left;
+  font-family: inherit;
+  cursor: pointer;
+  transition: background-color 120ms var(--ease-out-expo);
+}
+
+.user-profile-link:hover {
+  background: oklch(0.935 0.012 250);
 }
 
 .user-chip-trigger {

@@ -70,7 +70,58 @@ model User {
   loginLogs        LoginLog[]
   operationLogs    OperationLog[]
 
+  ownedFeedbackBoards   CustomerFeedbackBoard[] @relation("FeedbackBoardOwner")
+  createdFeedbackItems  CustomerFeedbackItem[]  @relation("FeedbackItemCreator")
+  createdFeedbackLinks  FeedbackWorkItemLink[]  @relation("FeedbackLinkCreator")
+  createdCustomerReleases CustomerRelease[]     @relation("CustomerReleaseCreator")
+  feedbackLogs          CustomerFeedbackLog[]
+  userRoles             UserRoleBinding[]
+
   @@map("users")
+}
+
+model Role {
+  id           Int      @id @default(autoincrement())
+  code         String   @unique @db.VarChar(64)
+  name         String   @unique @db.VarChar(64)
+  description  String?  @db.VarChar(255)
+  color        String   @default("#2563eb") @db.VarChar(20)
+  isSystem     Boolean  @default(false) @map("is_system")
+  isSuperAdmin Boolean  @default(false) @map("is_super_admin")
+  sortOrder    Int      @default(100) @map("sort_order")
+  createdAt    DateTime @default(now()) @map("created_at")
+  updatedAt    DateTime @updatedAt @map("updated_at")
+
+  permissions RolePermission[]
+  userRoles   UserRoleBinding[]
+
+  @@index([sortOrder])
+  @@map("roles")
+}
+
+model RolePermission {
+  roleId         Int      @map("role_id")
+  permissionCode String   @map("permission_code") @db.VarChar(64)
+  createdAt      DateTime @default(now()) @map("created_at")
+
+  role Role @relation(fields: [roleId], references: [id], onDelete: Cascade)
+
+  @@id([roleId, permissionCode])
+  @@index([permissionCode])
+  @@map("role_permissions")
+}
+
+model UserRoleBinding {
+  userId    Int      @map("user_id")
+  roleId    Int      @map("role_id")
+  createdAt DateTime @default(now()) @map("created_at")
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  role Role @relation(fields: [roleId], references: [id], onDelete: Cascade)
+
+  @@id([userId, roleId])
+  @@index([roleId])
+  @@map("user_roles")
 }
 
 model SystemSetting {
@@ -79,6 +130,49 @@ model SystemSetting {
   updatedAt DateTime @updatedAt @map("updated_at")
 
   @@map("system_settings")
+}
+
+model YunxiaoEnterpriseConfig {
+  id             Int      @id @default(autoincrement())
+  name           String   @db.VarChar(100)
+  apiBaseUrl     String   @map("api_base_url") @db.VarChar(255)
+  defaultOrgId   String   @map("default_org_id") @db.VarChar(64)
+  defaultOrgName String   @default("") @map("default_org_name") @db.VarChar(128)
+  isPrimary      Boolean  @default(false) @map("is_primary")
+  remark         String?  @db.Text
+  createdAt      DateTime @default(now()) @map("created_at")
+  updatedAt      DateTime @updatedAt @map("updated_at")
+
+  @@index([isPrimary])
+  @@map("yunxiao_enterprise_configs")
+}
+
+model StorageObsConfig {
+  id              Int       @id @default(autoincrement())
+  name            String    @db.VarChar(100)
+  provider        String    @default("华为云 OBS") @db.VarChar(32)
+  enabled         Boolean   @default(true)
+  isPrimary       Boolean   @default(false) @map("is_primary")
+  endpoint        String    @db.VarChar(255)
+  bucket          String    @db.VarChar(128)
+  pathPrefix      String    @default("gridflow/work-items") @map("path_prefix") @db.VarChar(180)
+  customDomain    String    @default("") @map("custom_domain") @db.VarChar(255)
+  acl             String    @default("none") @db.VarChar(32)
+  accessMode      String    @default("public") @map("access_mode") @db.VarChar(16)
+  accessKeyIdEnc  String?   @map("access_key_id_enc") @db.Text
+  accessKeyIdMask String?   @map("access_key_id_mask") @db.VarChar(64)
+  secretKeyEnc    String?   @map("secret_key_enc") @db.Text
+  secretKeyMask   String?   @map("secret_key_mask") @db.VarChar(64)
+  lastTestAt      DateTime? @map("last_test_at")
+  lastTestOk      Boolean?  @map("last_test_ok")
+  lastTestMessage String?   @map("last_test_message") @db.Text
+  remark          String?   @db.Text
+  createdAt       DateTime  @default(now()) @map("created_at")
+  updatedAt       DateTime  @updatedAt @map("updated_at")
+
+  @@index([isPrimary])
+  @@index([enabled])
+  @@map("storage_obs_configs")
 }
 
 model UserYunxiaoBinding {
@@ -118,6 +212,8 @@ model Project {
   assetMiniPrograms AssetMiniProgram[]
   assetDomains      AssetDomain[]
   workItems         WorkItem[]
+  defaultFeedbackBoards   CustomerFeedbackBoard[]   @relation("FeedbackBoardDefaultProject")
+  defaultFeedbackSections CustomerFeedbackSection[] @relation("FeedbackSectionDefaultProject")
 
   @@map("projects")
 }
@@ -166,6 +262,7 @@ model WorkItem {
   createdBy        User?                   @relation("WorkItemCreator", fields: [createdById], references: [id], onDelete: SetNull)
   logs             WorkItemLog[]
   carryOverRecords SprintCarryOverRecord[]
+  feedbackLinks    FeedbackWorkItemLink[]
 
   @@index([projectId])
   @@index([sprintId])
@@ -456,4 +553,173 @@ model OperationLog {
   @@index([userId, createdAt])
   @@index([module, createdAt])
   @@map("operation_logs")
+}
+
+enum FeedbackType {
+  REQ
+  BUG
+  OPT
+  CONSULT
+}
+
+enum FeedbackStatus {
+  PENDING
+  CONFIRMED
+  SCHEDULED
+  IN_PROGRESS
+  COMPLETED
+  RELEASED
+  DEFERRED
+  REJECTED
+}
+
+enum FeedbackSource {
+  INTERNAL
+  IMPORT
+  PUBLIC_FORM
+}
+
+model CustomerFeedbackBoard {
+  id                         Int      @id @default(autoincrement())
+  name                       String   @unique @db.VarChar(100)
+  code                       String   @unique @db.VarChar(32)
+  defaultProjectId           Int?     @map("default_project_id")
+  ownerId                    Int?     @map("owner_id")
+  color                      String   @default("#2563eb") @db.VarChar(20)
+  externalDocUrl             String?  @map("external_doc_url") @db.VarChar(512)
+  autoReleaseOnWorkItemsDone Boolean  @default(true) @map("auto_release_on_work_items_done")
+  shareEnabled               Boolean  @default(false) @map("share_enabled")
+  shareToken                 String?  @unique @map("share_token") @db.VarChar(64)
+  sharePasscode              String?  @map("share_passcode") @db.VarChar(32)
+  allowPublicSubmit          Boolean  @default(false) @map("allow_public_submit")
+  sortOrder                  Int      @default(0) @map("sort_order")
+  isArchived                 Boolean  @default(false) @map("is_archived")
+  createdAt                  DateTime @default(now()) @map("created_at")
+  updatedAt                  DateTime @updatedAt @map("updated_at")
+
+  defaultProject Project?                  @relation("FeedbackBoardDefaultProject", fields: [defaultProjectId], references: [id], onDelete: SetNull)
+  owner          User?                     @relation("FeedbackBoardOwner", fields: [ownerId], references: [id], onDelete: SetNull)
+  sections       CustomerFeedbackSection[]
+  items          CustomerFeedbackItem[]
+  releases       CustomerRelease[]
+
+  @@index([defaultProjectId])
+  @@index([ownerId])
+  @@index([isArchived, sortOrder])
+  @@map("customer_feedback_boards")
+}
+
+model CustomerFeedbackSection {
+  id               Int      @id @default(autoincrement())
+  boardId          Int      @map("board_id")
+  name             String   @db.VarChar(100)
+  defaultProjectId Int?     @map("default_project_id")
+  sortOrder        Int      @default(0) @map("sort_order")
+  createdAt        DateTime @default(now()) @map("created_at")
+  updatedAt        DateTime @updatedAt @map("updated_at")
+
+  board          CustomerFeedbackBoard  @relation(fields: [boardId], references: [id], onDelete: Cascade)
+  defaultProject Project?               @relation("FeedbackSectionDefaultProject", fields: [defaultProjectId], references: [id], onDelete: SetNull)
+  items          CustomerFeedbackItem[]
+
+  @@unique([boardId, name])
+  @@index([boardId, sortOrder])
+  @@index([defaultProjectId])
+  @@map("customer_feedback_sections")
+}
+
+model CustomerRelease {
+  id          Int      @id @default(autoincrement())
+  boardId     Int      @map("board_id")
+  version     String   @db.VarChar(64)
+  releasedAt  DateTime @map("released_at") @db.Date
+  summary     String   @db.Text
+  createdById Int?     @map("created_by_id")
+  createdAt   DateTime @default(now()) @map("created_at")
+  updatedAt   DateTime @updatedAt @map("updated_at")
+
+  board     CustomerFeedbackBoard  @relation(fields: [boardId], references: [id], onDelete: Cascade)
+  createdBy User?                  @relation("CustomerReleaseCreator", fields: [createdById], references: [id], onDelete: SetNull)
+  items     CustomerFeedbackItem[]
+
+  @@unique([boardId, version])
+  @@index([boardId, releasedAt])
+  @@map("customer_releases")
+}
+
+model CustomerFeedbackItem {
+  id                 Int              @id @default(autoincrement())
+  boardId            Int              @map("board_id")
+  sectionId          Int?             @map("section_id")
+  seqNo              Int              @map("seq_no")
+  moduleName         String           @default("") @map("module_name") @db.VarChar(100)
+  reporterName       String           @default("") @map("reporter_name") @db.VarChar(64)
+  reporterContact    String?          @map("reporter_contact") @db.VarChar(128)
+  reportedAt         DateTime         @map("reported_at") @db.Date
+  type               FeedbackType     @default(REQ)
+  content            String           @db.Text
+  priority           WorkItemPriority @default(P1)
+  status             FeedbackStatus   @default(PENDING)
+  autoSyncStatus     Boolean          @default(true) @map("auto_sync_status")
+  plannedReleaseHint String?          @map("planned_release_hint") @db.VarChar(120)
+  estimatedDays      Decimal?         @map("estimated_days") @db.Decimal(6, 1)
+  customerReply      String?          @map("customer_reply") @db.Text
+  internalNote       String?          @map("internal_note") @db.Text
+  releaseId          Int?             @map("release_id")
+  source             FeedbackSource   @default(INTERNAL)
+  closedAt           DateTime?        @map("closed_at")
+  sortOrder          Int              @default(0) @map("sort_order")
+  createdById        Int?             @map("created_by_id")
+  createdAt          DateTime         @default(now()) @map("created_at")
+  updatedAt          DateTime         @updatedAt @map("updated_at")
+
+  board         CustomerFeedbackBoard    @relation(fields: [boardId], references: [id], onDelete: Cascade)
+  section       CustomerFeedbackSection? @relation(fields: [sectionId], references: [id], onDelete: SetNull)
+  release       CustomerRelease?         @relation(fields: [releaseId], references: [id], onDelete: SetNull)
+  createdBy     User?                    @relation("FeedbackItemCreator", fields: [createdById], references: [id], onDelete: SetNull)
+  workItemLinks FeedbackWorkItemLink[]
+  logs          CustomerFeedbackLog[]
+
+  @@unique([boardId, seqNo])
+  @@index([boardId, status])
+  @@index([sectionId])
+  @@index([status])
+  @@index([releaseId])
+  @@index([reportedAt])
+  @@map("customer_feedback_items")
+}
+
+model FeedbackWorkItemLink {
+  id          Int      @id @default(autoincrement())
+  feedbackId  Int      @map("feedback_id")
+  workItemId  Int      @map("work_item_id")
+  createdById Int?     @map("created_by_id")
+  createdAt   DateTime @default(now()) @map("created_at")
+
+  feedback  CustomerFeedbackItem @relation(fields: [feedbackId], references: [id], onDelete: Cascade)
+  workItem  WorkItem             @relation(fields: [workItemId], references: [id], onDelete: Cascade)
+  createdBy User?                @relation("FeedbackLinkCreator", fields: [createdById], references: [id], onDelete: SetNull)
+
+  @@unique([feedbackId, workItemId])
+  @@index([workItemId])
+  @@index([feedbackId])
+  @@map("feedback_work_item_links")
+}
+
+model CustomerFeedbackLog {
+  id            Int      @id @default(autoincrement())
+  feedbackId    Int      @map("feedback_id")
+  operatorId    Int?     @map("operator_id")
+  operatorLabel String   @default("系统") @map("operator_label") @db.VarChar(64)
+  action        String   @db.VarChar(64)
+  fieldName     String?  @map("field_name") @db.VarChar(64)
+  oldValue      String?  @map("old_value") @db.Text
+  newValue      String?  @map("new_value") @db.Text
+  createdAt     DateTime @default(now()) @map("created_at")
+
+  feedback CustomerFeedbackItem @relation(fields: [feedbackId], references: [id], onDelete: Cascade)
+  operator User?                @relation(fields: [operatorId], references: [id], onDelete: SetNull)
+
+  @@index([feedbackId, createdAt])
+  @@map("customer_feedback_logs")
 }

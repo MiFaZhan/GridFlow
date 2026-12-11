@@ -1,10 +1,12 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { useRouter } from 'vue-router'
 import dayjs from 'dayjs'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { Check, CopyDocument } from '@element-plus/icons-vue'
+import { Check, CopyDocument, TopRight } from '@element-plus/icons-vue'
 import {
   canEditWorkItem,
+  getFeedbackStatusMeta,
   getPriorityMeta,
   getStatusMeta,
   getTypeMeta,
@@ -39,22 +41,32 @@ const emit = defineEmits<{
   (e: 'updated', item: WorkItemDTO): void
 }>()
 
+const router = useRouter()
 const auth = useAuthStore()
 const workspace = useWorkspaceStore()
 
+function jumpToCustomerFeedback(boardId: number, feedbackId: number) {
+  emit('update:modelValue', false)
+  void router.push({
+    path: '/customer-feedback',
+    query: { boardId: String(boardId), feedbackId: String(feedbackId) }
+  })
+}
+
+const canManageAll = computed(() => auth.can('work_item:manage_all'))
 const effectiveReadonly = computed(
   () => props.readonly || !props.item || !canEditWorkItem(props.item, auth.user)
 )
 const canEditOwner = computed(() => {
   if (effectiveReadonly.value || !props.item) return false
-  if (auth.isAdmin) return true
+  if (canManageAll.value) return true
   return props.item.createdById === auth.user?.id
 })
 const assignableSprints = computed(() =>
-  auth.isAdmin ? workspace.sprints : workspace.sprints.filter((s) => s.status !== 'CLOSED')
+  canManageAll.value ? workspace.sprints : workspace.sprints.filter((s) => s.status !== 'CLOSED')
 )
 const assignableUsers = computed(() =>
-  auth.isAdmin ? workspace.users : auth.user ? [auth.user] : []
+  canManageAll.value ? workspace.users : auth.user ? [auth.user] : []
 )
 const moduleSuggestions = computed(() =>
   props.item ? workspace.modulesByProject[props.item.projectId] || [] : []
@@ -63,8 +75,11 @@ const moduleSuggestions = computed(() =>
 const readonlyReason = computed(() => {
   if (props.readonly || !props.item) return ''
   if (canEditWorkItem(props.item, auth.user)) return ''
+  if (!auth.canAny(['work_item:write', 'work_item:manage_all'])) {
+    return '当前账号仅具备查看权限，不可编辑需求'
+  }
   if (isWorkItemInClosedSprint(props.item)) {
-    return '所在迭代已归档，当前仅管理员可修改'
+    return '所在迭代已归档，当前仅具备「全局需求管理」权限者可修改'
   }
   return '他人负责的需求，当前仅支持查看详情与变更记录'
 })
@@ -348,7 +363,7 @@ function formatTime(iso: string) {
             <el-option
               v-for="u in assignableUsers"
               :key="u.id"
-              :label="auth.isAdmin ? u.realName : `${u.realName}（本人）`"
+              :label="canManageAll ? u.realName : `${u.realName}（本人）`"
               :value="u.id"
             />
           </el-select>
@@ -509,6 +524,42 @@ function formatTime(iso: string) {
         <el-button type="primary" size="small" :loading="saving" :disabled="!isDirty" @click="saveDetail">
           保存描述与备注
         </el-button>
+      </div>
+
+      <!-- Linked Customer Feedback Refs -->
+      <div v-if="item.feedbackRefs && item.feedbackRefs.length > 0">
+        <div class="text-xs font-semibold text-slate-600 mb-2">
+          关联客户反馈来源（{{ item.feedbackRefs.length }}）
+        </div>
+        <div class="space-y-1.5">
+          <button
+            v-for="fb in item.feedbackRefs"
+            :key="fb.id"
+            type="button"
+            class="fb-ref-card"
+            @click="jumpToCustomerFeedback(fb.boardId, fb.id)"
+          >
+            <div class="min-w-0 flex-1">
+              <div class="flex items-center gap-1.5 flex-wrap text-xs">
+                <span class="pm-pill-dot" :style="{ background: fb.boardColor }" />
+                <span class="font-semibold text-slate-800">{{ fb.boardName }}</span>
+                <span class="font-mono-code text-slate-500">{{ fb.displayCode }}</span>
+                <span v-if="fb.reporterName" class="text-slate-500">提出人：{{ fb.reporterName }}</span>
+                <span
+                  class="px-1.5 py-0.2 rounded text-[11px]"
+                  :style="{
+                    color: getFeedbackStatusMeta(fb.status).color,
+                    backgroundColor: getFeedbackStatusMeta(fb.status).bgColor
+                  }"
+                >
+                  {{ getFeedbackStatusMeta(fb.status).label }}
+                </span>
+              </div>
+              <div class="text-xs text-slate-600 truncate mt-1">{{ fb.contentSummary }}</div>
+            </div>
+            <el-icon :size="13" class="text-slate-400 shrink-0"><TopRight /></el-icon>
+          </button>
+        </div>
       </div>
 
       <!-- Carry over history -->
@@ -723,5 +774,25 @@ function formatTime(iso: string) {
 .audit-text {
   color: var(--text-secondary);
   word-break: break-word;
+}
+
+.fb-ref-card {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  border: 1px solid #bfdbfe;
+  background: #eff6ff;
+  text-align: left;
+  font-family: inherit;
+  cursor: pointer;
+  transition: border-color 120ms ease, background-color 120ms ease;
+}
+
+.fb-ref-card:hover {
+  border-color: var(--brand-primary);
+  background: #dbeafe;
 }
 </style>

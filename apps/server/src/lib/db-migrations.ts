@@ -162,12 +162,12 @@ CREATE TABLE IF NOT EXISTS \`work_items\` (
   \`code\` VARCHAR(64) NOT NULL,
   \`project_id\` INTEGER NOT NULL,
   \`module_name\` VARCHAR(100) NOT NULL DEFAULT '',
-  \`type\` VARCHAR(32) NOT NULL DEFAULT 'REQ',
+  \`type\` ENUM('REQ', 'BUG', 'RESEARCH', 'OTHER') NOT NULL DEFAULT 'REQ',
   \`description\` TEXT NOT NULL,
   \`priority\` ENUM('P0', 'P1', 'P2') NOT NULL DEFAULT 'P1',
   \`owner_id\` INTEGER NULL,
   \`sprint_id\` INTEGER NULL,
-  \`status\` VARCHAR(32) NOT NULL DEFAULT 'UNSCHEDULED',
+  \`status\` ENUM('UNSCHEDULED', 'NOT_STARTED', 'IN_PROGRESS', 'INTEGRATING', 'COMPLETED', 'PENDING_RELEASE', 'RELEASED') NOT NULL DEFAULT 'UNSCHEDULED',
   \`carry_over_count\` INTEGER NOT NULL DEFAULT 0,
   \`remark\` TEXT NULL,
   \`sort_order\` INTEGER NOT NULL DEFAULT 0,
@@ -191,14 +191,15 @@ CREATE TABLE IF NOT EXISTS \`work_items\` (
           { name: 'code', definitionSql: "VARCHAR(64) NOT NULL DEFAULT ''" },
           { name: 'project_id', definitionSql: 'INTEGER NOT NULL' },
           { name: 'module_name', definitionSql: "VARCHAR(100) NOT NULL DEFAULT ''" },
-          { name: 'type', definitionSql: "VARCHAR(32) NOT NULL DEFAULT 'REQ'" },
+          { name: 'type', definitionSql: "ENUM('REQ', 'BUG', 'RESEARCH', 'OTHER') NOT NULL DEFAULT 'REQ'" },
           { name: 'description', definitionSql: 'TEXT NOT NULL' },
           { name: 'priority', definitionSql: "ENUM('P0', 'P1', 'P2') NOT NULL DEFAULT 'P1'" },
           { name: 'owner_id', definitionSql: 'INTEGER NULL' },
           { name: 'sprint_id', definitionSql: 'INTEGER NULL' },
           {
             name: 'status',
-            definitionSql: "VARCHAR(32) NOT NULL DEFAULT 'UNSCHEDULED'"
+            definitionSql:
+              "ENUM('UNSCHEDULED', 'NOT_STARTED', 'IN_PROGRESS', 'INTEGRATING', 'COMPLETED', 'PENDING_RELEASE', 'RELEASED') NOT NULL DEFAULT 'UNSCHEDULED'"
           },
           { name: 'carry_over_count', definitionSql: 'INTEGER NOT NULL DEFAULT 0' },
           { name: 'remark', definitionSql: 'TEXT NULL' },
@@ -246,7 +247,7 @@ CREATE TABLE IF NOT EXISTS \`sprint_carry_over_records\` (
   \`work_item_id\` INTEGER NOT NULL,
   \`from_sprint_id\` INTEGER NOT NULL,
   \`to_sprint_id\` INTEGER NOT NULL,
-  \`status_at_carry\` VARCHAR(32) NOT NULL,
+  \`status_at_carry\` ENUM('UNSCHEDULED', 'NOT_STARTED', 'IN_PROGRESS', 'INTEGRATING', 'COMPLETED', 'PENDING_RELEASE', 'RELEASED') NOT NULL,
   \`operator_id\` INTEGER NULL,
   \`carried_at\` DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
 
@@ -263,7 +264,8 @@ CREATE TABLE IF NOT EXISTS \`sprint_carry_over_records\` (
           { name: 'to_sprint_id', definitionSql: 'INTEGER NOT NULL' },
           {
             name: 'status_at_carry',
-            definitionSql: "VARCHAR(32) NOT NULL DEFAULT 'NOT_STARTED'"
+            definitionSql:
+              "ENUM('UNSCHEDULED', 'NOT_STARTED', 'IN_PROGRESS', 'INTEGRATING', 'COMPLETED', 'PENDING_RELEASE', 'RELEASED') NOT NULL DEFAULT 'NOT_STARTED'"
           },
           { name: 'operator_id', definitionSql: 'INTEGER NULL' },
           { name: 'carried_at', definitionSql: 'DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3)' }
@@ -873,6 +875,534 @@ CREATE TABLE IF NOT EXISTS \`operation_logs\` (
         table: 'login_logs',
         column: 'login_type',
         definitionSql: "VARCHAR(16) NOT NULL DEFAULT 'PASSWORD'"
+      }
+    ]
+  },
+  {
+    id: '20261210_008_multi_yunxiao_obs_configs',
+    description: '新增多套云效企业配置表与多套对象存储(OBS)配置表，支持设置主配置',
+    tables: [
+      {
+        name: 'yunxiao_enterprise_configs',
+        createSql: `
+CREATE TABLE IF NOT EXISTS \`yunxiao_enterprise_configs\` (
+  \`id\` INTEGER NOT NULL AUTO_INCREMENT,
+  \`name\` VARCHAR(100) NOT NULL,
+  \`api_base_url\` VARCHAR(255) NOT NULL,
+  \`default_org_id\` VARCHAR(64) NOT NULL,
+  \`default_org_name\` VARCHAR(128) NOT NULL DEFAULT '',
+  \`is_primary\` BOOLEAN NOT NULL DEFAULT false,
+  \`remark\` TEXT NULL,
+  \`created_at\` DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+  \`updated_at\` DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+
+  INDEX \`yunxiao_enterprise_configs_is_primary_idx\`(\`is_primary\`),
+  PRIMARY KEY (\`id\`)
+) DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
+        `.trim(),
+        columns: [
+          { name: 'id', definitionSql: 'INTEGER NOT NULL AUTO_INCREMENT' },
+          { name: 'name', definitionSql: "VARCHAR(100) NOT NULL DEFAULT ''" },
+          { name: 'api_base_url', definitionSql: "VARCHAR(255) NOT NULL DEFAULT ''" },
+          { name: 'default_org_id', definitionSql: "VARCHAR(64) NOT NULL DEFAULT ''" },
+          { name: 'default_org_name', definitionSql: "VARCHAR(128) NOT NULL DEFAULT ''" },
+          { name: 'is_primary', definitionSql: 'BOOLEAN NOT NULL DEFAULT false' },
+          { name: 'remark', definitionSql: 'TEXT NULL' },
+          { name: 'created_at', definitionSql: 'DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3)' },
+          { name: 'updated_at', definitionSql: 'DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3)' }
+        ]
+      },
+      {
+        name: 'storage_obs_configs',
+        createSql: `
+CREATE TABLE IF NOT EXISTS \`storage_obs_configs\` (
+  \`id\` INTEGER NOT NULL AUTO_INCREMENT,
+  \`name\` VARCHAR(100) NOT NULL,
+  \`provider\` VARCHAR(32) NOT NULL DEFAULT '华为云 OBS',
+  \`enabled\` BOOLEAN NOT NULL DEFAULT true,
+  \`is_primary\` BOOLEAN NOT NULL DEFAULT false,
+  \`endpoint\` VARCHAR(255) NOT NULL,
+  \`bucket\` VARCHAR(128) NOT NULL,
+  \`path_prefix\` VARCHAR(180) NOT NULL DEFAULT 'gridflow/work-items',
+  \`custom_domain\` VARCHAR(255) NOT NULL DEFAULT '',
+  \`acl\` VARCHAR(32) NOT NULL DEFAULT 'none',
+  \`access_mode\` VARCHAR(16) NOT NULL DEFAULT 'public',
+  \`access_key_id_enc\` TEXT NULL,
+  \`access_key_id_mask\` VARCHAR(64) NULL,
+  \`secret_key_enc\` TEXT NULL,
+  \`secret_key_mask\` VARCHAR(64) NULL,
+  \`last_test_at\` DATETIME(3) NULL,
+  \`last_test_ok\` BOOLEAN NULL,
+  \`last_test_message\` TEXT NULL,
+  \`remark\` TEXT NULL,
+  \`created_at\` DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+  \`updated_at\` DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+
+  INDEX \`storage_obs_configs_is_primary_idx\`(\`is_primary\`),
+  INDEX \`storage_obs_configs_enabled_idx\`(\`enabled\`),
+  PRIMARY KEY (\`id\`)
+) DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
+        `.trim(),
+        columns: [
+          { name: 'id', definitionSql: 'INTEGER NOT NULL AUTO_INCREMENT' },
+          { name: 'name', definitionSql: "VARCHAR(100) NOT NULL DEFAULT ''" },
+          { name: 'provider', definitionSql: "VARCHAR(32) NOT NULL DEFAULT '华为云 OBS'" },
+          { name: 'enabled', definitionSql: 'BOOLEAN NOT NULL DEFAULT true' },
+          { name: 'is_primary', definitionSql: 'BOOLEAN NOT NULL DEFAULT false' },
+          { name: 'endpoint', definitionSql: "VARCHAR(255) NOT NULL DEFAULT ''" },
+          { name: 'bucket', definitionSql: "VARCHAR(128) NOT NULL DEFAULT ''" },
+          { name: 'path_prefix', definitionSql: "VARCHAR(180) NOT NULL DEFAULT 'gridflow/work-items'" },
+          { name: 'custom_domain', definitionSql: "VARCHAR(255) NOT NULL DEFAULT ''" },
+          { name: 'acl', definitionSql: "VARCHAR(32) NOT NULL DEFAULT 'none'" },
+          { name: 'access_mode', definitionSql: "VARCHAR(16) NOT NULL DEFAULT 'public'" },
+          { name: 'access_key_id_enc', definitionSql: 'TEXT NULL' },
+          { name: 'access_key_id_mask', definitionSql: 'VARCHAR(64) NULL' },
+          { name: 'secret_key_enc', definitionSql: 'TEXT NULL' },
+          { name: 'secret_key_mask', definitionSql: 'VARCHAR(64) NULL' },
+          { name: 'last_test_at', definitionSql: 'DATETIME(3) NULL' },
+          { name: 'last_test_ok', definitionSql: 'BOOLEAN NULL' },
+          { name: 'last_test_message', definitionSql: 'TEXT NULL' },
+          { name: 'remark', definitionSql: 'TEXT NULL' },
+          { name: 'created_at', definitionSql: 'DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3)' },
+          { name: 'updated_at', definitionSql: 'DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3)' }
+        ]
+      }
+    ]
+  },
+  {
+    id: '20261210_009_customer_feedback_module',
+    description: '新增客户反馈与需求评估排期模块表（客户反馈本、专题、反馈条目、反馈-需求关联、版本发布记录、变更日志）',
+    tables: [
+      {
+        name: 'customer_feedback_boards',
+        createSql: `
+CREATE TABLE IF NOT EXISTS \`customer_feedback_boards\` (
+  \`id\` INTEGER NOT NULL AUTO_INCREMENT,
+  \`name\` VARCHAR(100) NOT NULL,
+  \`code\` VARCHAR(32) NOT NULL,
+  \`default_project_id\` INTEGER NULL,
+  \`owner_id\` INTEGER NULL,
+  \`color\` VARCHAR(20) NOT NULL DEFAULT '#2563eb',
+  \`external_doc_url\` VARCHAR(512) NULL,
+  \`auto_release_on_work_items_done\` BOOLEAN NOT NULL DEFAULT true,
+  \`share_enabled\` BOOLEAN NOT NULL DEFAULT false,
+  \`share_token\` VARCHAR(64) NULL,
+  \`share_passcode\` VARCHAR(32) NULL,
+  \`allow_public_submit\` BOOLEAN NOT NULL DEFAULT false,
+  \`sort_order\` INTEGER NOT NULL DEFAULT 0,
+  \`is_archived\` BOOLEAN NOT NULL DEFAULT false,
+  \`created_at\` DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+  \`updated_at\` DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+
+  UNIQUE INDEX \`customer_feedback_boards_name_key\`(\`name\`),
+  UNIQUE INDEX \`customer_feedback_boards_code_key\`(\`code\`),
+  UNIQUE INDEX \`customer_feedback_boards_share_token_key\`(\`share_token\`),
+  INDEX \`customer_feedback_boards_default_project_id_idx\`(\`default_project_id\`),
+  INDEX \`customer_feedback_boards_owner_id_idx\`(\`owner_id\`),
+  INDEX \`customer_feedback_boards_is_archived_sort_order_idx\`(\`is_archived\`, \`sort_order\`),
+  PRIMARY KEY (\`id\`)
+) DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
+        `.trim(),
+        columns: [
+          { name: 'id', definitionSql: 'INTEGER NOT NULL AUTO_INCREMENT' },
+          { name: 'name', definitionSql: "VARCHAR(100) NOT NULL DEFAULT ''" },
+          { name: 'code', definitionSql: "VARCHAR(32) NOT NULL DEFAULT ''" },
+          { name: 'default_project_id', definitionSql: 'INTEGER NULL' },
+          { name: 'owner_id', definitionSql: 'INTEGER NULL' },
+          { name: 'color', definitionSql: "VARCHAR(20) NOT NULL DEFAULT '#2563eb'" },
+          { name: 'external_doc_url', definitionSql: 'VARCHAR(512) NULL' },
+          { name: 'auto_release_on_work_items_done', definitionSql: 'BOOLEAN NOT NULL DEFAULT true' },
+          { name: 'share_enabled', definitionSql: 'BOOLEAN NOT NULL DEFAULT false' },
+          { name: 'share_token', definitionSql: 'VARCHAR(64) NULL' },
+          { name: 'share_passcode', definitionSql: 'VARCHAR(32) NULL' },
+          { name: 'allow_public_submit', definitionSql: 'BOOLEAN NOT NULL DEFAULT false' },
+          { name: 'sort_order', definitionSql: 'INTEGER NOT NULL DEFAULT 0' },
+          { name: 'is_archived', definitionSql: 'BOOLEAN NOT NULL DEFAULT false' },
+          { name: 'created_at', definitionSql: 'DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3)' },
+          { name: 'updated_at', definitionSql: 'DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3)' }
+        ]
+      },
+      {
+        name: 'customer_feedback_sections',
+        createSql: `
+CREATE TABLE IF NOT EXISTS \`customer_feedback_sections\` (
+  \`id\` INTEGER NOT NULL AUTO_INCREMENT,
+  \`board_id\` INTEGER NOT NULL,
+  \`name\` VARCHAR(100) NOT NULL,
+  \`default_project_id\` INTEGER NULL,
+  \`sort_order\` INTEGER NOT NULL DEFAULT 0,
+  \`created_at\` DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+  \`updated_at\` DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+
+  UNIQUE INDEX \`customer_feedback_sections_board_id_name_key\`(\`board_id\`, \`name\`),
+  INDEX \`customer_feedback_sections_board_id_sort_order_idx\`(\`board_id\`, \`sort_order\`),
+  INDEX \`customer_feedback_sections_default_project_id_idx\`(\`default_project_id\`),
+  PRIMARY KEY (\`id\`)
+) DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
+        `.trim(),
+        columns: [
+          { name: 'id', definitionSql: 'INTEGER NOT NULL AUTO_INCREMENT' },
+          { name: 'board_id', definitionSql: 'INTEGER NOT NULL' },
+          { name: 'name', definitionSql: "VARCHAR(100) NOT NULL DEFAULT ''" },
+          { name: 'default_project_id', definitionSql: 'INTEGER NULL' },
+          { name: 'sort_order', definitionSql: 'INTEGER NOT NULL DEFAULT 0' },
+          { name: 'created_at', definitionSql: 'DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3)' },
+          { name: 'updated_at', definitionSql: 'DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3)' }
+        ]
+      },
+      {
+        name: 'customer_releases',
+        createSql: `
+CREATE TABLE IF NOT EXISTS \`customer_releases\` (
+  \`id\` INTEGER NOT NULL AUTO_INCREMENT,
+  \`board_id\` INTEGER NOT NULL,
+  \`version\` VARCHAR(64) NOT NULL,
+  \`released_at\` DATE NOT NULL,
+  \`summary\` TEXT NOT NULL,
+  \`created_by_id\` INTEGER NULL,
+  \`created_at\` DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+  \`updated_at\` DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+
+  UNIQUE INDEX \`customer_releases_board_id_version_key\`(\`board_id\`, \`version\`),
+  INDEX \`customer_releases_board_id_released_at_idx\`(\`board_id\`, \`released_at\`),
+  PRIMARY KEY (\`id\`)
+) DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
+        `.trim(),
+        columns: [
+          { name: 'id', definitionSql: 'INTEGER NOT NULL AUTO_INCREMENT' },
+          { name: 'board_id', definitionSql: 'INTEGER NOT NULL' },
+          { name: 'version', definitionSql: "VARCHAR(64) NOT NULL DEFAULT ''" },
+          { name: 'released_at', definitionSql: "DATE NOT NULL DEFAULT '2026-01-01'" },
+          { name: 'summary', definitionSql: 'TEXT NOT NULL' },
+          { name: 'created_by_id', definitionSql: 'INTEGER NULL' },
+          { name: 'created_at', definitionSql: 'DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3)' },
+          { name: 'updated_at', definitionSql: 'DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3)' }
+        ]
+      },
+      {
+        name: 'customer_feedback_items',
+        createSql: `
+CREATE TABLE IF NOT EXISTS \`customer_feedback_items\` (
+  \`id\` INTEGER NOT NULL AUTO_INCREMENT,
+  \`board_id\` INTEGER NOT NULL,
+  \`section_id\` INTEGER NULL,
+  \`seq_no\` INTEGER NOT NULL,
+  \`module_name\` VARCHAR(100) NOT NULL DEFAULT '',
+  \`reporter_name\` VARCHAR(64) NOT NULL DEFAULT '',
+  \`reporter_contact\` VARCHAR(128) NULL,
+  \`reported_at\` DATE NOT NULL,
+  \`type\` ENUM('REQ', 'BUG', 'OPT', 'CONSULT') NOT NULL DEFAULT 'REQ',
+  \`content\` TEXT NOT NULL,
+  \`priority\` ENUM('P0', 'P1', 'P2') NOT NULL DEFAULT 'P1',
+  \`status\` ENUM('PENDING', 'CONFIRMED', 'SCHEDULED', 'IN_PROGRESS', 'COMPLETED', 'RELEASED', 'DEFERRED', 'REJECTED') NOT NULL DEFAULT 'PENDING',
+  \`auto_sync_status\` BOOLEAN NOT NULL DEFAULT true,
+  \`planned_release_hint\` VARCHAR(120) NULL,
+  \`estimated_days\` DECIMAL(6, 1) NULL,
+  \`customer_reply\` TEXT NULL,
+  \`internal_note\` TEXT NULL,
+  \`release_id\` INTEGER NULL,
+  \`source\` ENUM('INTERNAL', 'IMPORT', 'PUBLIC_FORM') NOT NULL DEFAULT 'INTERNAL',
+  \`closed_at\` DATETIME(3) NULL,
+  \`sort_order\` INTEGER NOT NULL DEFAULT 0,
+  \`created_by_id\` INTEGER NULL,
+  \`created_at\` DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+  \`updated_at\` DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+
+  UNIQUE INDEX \`customer_feedback_items_board_id_seq_no_key\`(\`board_id\`, \`seq_no\`),
+  INDEX \`customer_feedback_items_board_id_status_idx\`(\`board_id\`, \`status\`),
+  INDEX \`customer_feedback_items_section_id_idx\`(\`section_id\`),
+  INDEX \`customer_feedback_items_status_idx\`(\`status\`),
+  INDEX \`customer_feedback_items_release_id_idx\`(\`release_id\`),
+  INDEX \`customer_feedback_items_reported_at_idx\`(\`reported_at\`),
+  PRIMARY KEY (\`id\`)
+) DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
+        `.trim(),
+        columns: [
+          { name: 'id', definitionSql: 'INTEGER NOT NULL AUTO_INCREMENT' },
+          { name: 'board_id', definitionSql: 'INTEGER NOT NULL' },
+          { name: 'section_id', definitionSql: 'INTEGER NULL' },
+          { name: 'seq_no', definitionSql: 'INTEGER NOT NULL DEFAULT 1' },
+          { name: 'module_name', definitionSql: "VARCHAR(100) NOT NULL DEFAULT ''" },
+          { name: 'reporter_name', definitionSql: "VARCHAR(64) NOT NULL DEFAULT ''" },
+          { name: 'reporter_contact', definitionSql: 'VARCHAR(128) NULL' },
+          { name: 'reported_at', definitionSql: "DATE NOT NULL DEFAULT '2026-01-01'" },
+          { name: 'type', definitionSql: "ENUM('REQ', 'BUG', 'OPT', 'CONSULT') NOT NULL DEFAULT 'REQ'" },
+          { name: 'content', definitionSql: 'TEXT NOT NULL' },
+          { name: 'priority', definitionSql: "ENUM('P0', 'P1', 'P2') NOT NULL DEFAULT 'P1'" },
+          { name: 'status', definitionSql: "ENUM('PENDING', 'CONFIRMED', 'SCHEDULED', 'IN_PROGRESS', 'COMPLETED', 'RELEASED', 'DEFERRED', 'REJECTED') NOT NULL DEFAULT 'PENDING'" },
+          { name: 'auto_sync_status', definitionSql: 'BOOLEAN NOT NULL DEFAULT true' },
+          { name: 'planned_release_hint', definitionSql: 'VARCHAR(120) NULL' },
+          { name: 'estimated_days', definitionSql: 'DECIMAL(6, 1) NULL' },
+          { name: 'customer_reply', definitionSql: 'TEXT NULL' },
+          { name: 'internal_note', definitionSql: 'TEXT NULL' },
+          { name: 'release_id', definitionSql: 'INTEGER NULL' },
+          { name: 'source', definitionSql: "ENUM('INTERNAL', 'IMPORT', 'PUBLIC_FORM') NOT NULL DEFAULT 'INTERNAL'" },
+          { name: 'closed_at', definitionSql: 'DATETIME(3) NULL' },
+          { name: 'sort_order', definitionSql: 'INTEGER NOT NULL DEFAULT 0' },
+          { name: 'created_by_id', definitionSql: 'INTEGER NULL' },
+          { name: 'created_at', definitionSql: 'DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3)' },
+          { name: 'updated_at', definitionSql: 'DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3)' }
+        ]
+      },
+      {
+        name: 'feedback_work_item_links',
+        createSql: `
+CREATE TABLE IF NOT EXISTS \`feedback_work_item_links\` (
+  \`id\` INTEGER NOT NULL AUTO_INCREMENT,
+  \`feedback_id\` INTEGER NOT NULL,
+  \`work_item_id\` INTEGER NOT NULL,
+  \`created_by_id\` INTEGER NULL,
+  \`created_at\` DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+
+  UNIQUE INDEX \`feedback_work_item_links_feedback_id_work_item_id_key\`(\`feedback_id\`, \`work_item_id\`),
+  INDEX \`feedback_work_item_links_work_item_id_idx\`(\`work_item_id\`),
+  INDEX \`feedback_work_item_links_feedback_id_idx\`(\`feedback_id\`),
+  PRIMARY KEY (\`id\`)
+) DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
+        `.trim(),
+        columns: [
+          { name: 'id', definitionSql: 'INTEGER NOT NULL AUTO_INCREMENT' },
+          { name: 'feedback_id', definitionSql: 'INTEGER NOT NULL' },
+          { name: 'work_item_id', definitionSql: 'INTEGER NOT NULL' },
+          { name: 'created_by_id', definitionSql: 'INTEGER NULL' },
+          { name: 'created_at', definitionSql: 'DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3)' }
+        ]
+      },
+      {
+        name: 'customer_feedback_logs',
+        createSql: `
+CREATE TABLE IF NOT EXISTS \`customer_feedback_logs\` (
+  \`id\` INTEGER NOT NULL AUTO_INCREMENT,
+  \`feedback_id\` INTEGER NOT NULL,
+  \`operator_id\` INTEGER NULL,
+  \`operator_label\` VARCHAR(64) NOT NULL DEFAULT '系统',
+  \`action\` VARCHAR(64) NOT NULL,
+  \`field_name\` VARCHAR(64) NULL,
+  \`old_value\` TEXT NULL,
+  \`new_value\` TEXT NULL,
+  \`created_at\` DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+
+  INDEX \`customer_feedback_logs_feedback_id_created_at_idx\`(\`feedback_id\`, \`created_at\`),
+  PRIMARY KEY (\`id\`)
+) DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
+        `.trim(),
+        columns: [
+          { name: 'id', definitionSql: 'INTEGER NOT NULL AUTO_INCREMENT' },
+          { name: 'feedback_id', definitionSql: 'INTEGER NOT NULL' },
+          { name: 'operator_id', definitionSql: 'INTEGER NULL' },
+          { name: 'operator_label', definitionSql: "VARCHAR(64) NOT NULL DEFAULT '系统'" },
+          { name: 'action', definitionSql: "VARCHAR(64) NOT NULL DEFAULT ''" },
+          { name: 'field_name', definitionSql: 'VARCHAR(64) NULL' },
+          { name: 'old_value', definitionSql: 'TEXT NULL' },
+          { name: 'new_value', definitionSql: 'TEXT NULL' },
+          { name: 'created_at', definitionSql: 'DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3)' }
+        ]
+      }
+    ],
+    foreignKeys: [
+      {
+        table: 'customer_feedback_boards',
+        referencedTable: 'projects',
+        constraintName: 'customer_feedback_boards_default_project_id_fkey',
+        addSql:
+          'ALTER TABLE `customer_feedback_boards` ADD CONSTRAINT `customer_feedback_boards_default_project_id_fkey` FOREIGN KEY (`default_project_id`) REFERENCES `projects`(`id`) ON DELETE SET NULL ON UPDATE CASCADE'
+      },
+      {
+        table: 'customer_feedback_boards',
+        referencedTable: 'users',
+        constraintName: 'customer_feedback_boards_owner_id_fkey',
+        addSql:
+          'ALTER TABLE `customer_feedback_boards` ADD CONSTRAINT `customer_feedback_boards_owner_id_fkey` FOREIGN KEY (`owner_id`) REFERENCES `users`(`id`) ON DELETE SET NULL ON UPDATE CASCADE'
+      },
+      {
+        table: 'customer_feedback_sections',
+        referencedTable: 'customer_feedback_boards',
+        constraintName: 'customer_feedback_sections_board_id_fkey',
+        addSql:
+          'ALTER TABLE `customer_feedback_sections` ADD CONSTRAINT `customer_feedback_sections_board_id_fkey` FOREIGN KEY (`board_id`) REFERENCES `customer_feedback_boards`(`id`) ON DELETE CASCADE ON UPDATE CASCADE'
+      },
+      {
+        table: 'customer_feedback_sections',
+        referencedTable: 'projects',
+        constraintName: 'customer_feedback_sections_default_project_id_fkey',
+        addSql:
+          'ALTER TABLE `customer_feedback_sections` ADD CONSTRAINT `customer_feedback_sections_default_project_id_fkey` FOREIGN KEY (`default_project_id`) REFERENCES `projects`(`id`) ON DELETE SET NULL ON UPDATE CASCADE'
+      },
+      {
+        table: 'customer_releases',
+        referencedTable: 'customer_feedback_boards',
+        constraintName: 'customer_releases_board_id_fkey',
+        addSql:
+          'ALTER TABLE `customer_releases` ADD CONSTRAINT `customer_releases_board_id_fkey` FOREIGN KEY (`board_id`) REFERENCES `customer_feedback_boards`(`id`) ON DELETE CASCADE ON UPDATE CASCADE'
+      },
+      {
+        table: 'customer_releases',
+        referencedTable: 'users',
+        constraintName: 'customer_releases_created_by_id_fkey',
+        addSql:
+          'ALTER TABLE `customer_releases` ADD CONSTRAINT `customer_releases_created_by_id_fkey` FOREIGN KEY (`created_by_id`) REFERENCES `users`(`id`) ON DELETE SET NULL ON UPDATE CASCADE'
+      },
+      {
+        table: 'customer_feedback_items',
+        referencedTable: 'customer_feedback_boards',
+        constraintName: 'customer_feedback_items_board_id_fkey',
+        addSql:
+          'ALTER TABLE `customer_feedback_items` ADD CONSTRAINT `customer_feedback_items_board_id_fkey` FOREIGN KEY (`board_id`) REFERENCES `customer_feedback_boards`(`id`) ON DELETE CASCADE ON UPDATE CASCADE'
+      },
+      {
+        table: 'customer_feedback_items',
+        referencedTable: 'customer_feedback_sections',
+        constraintName: 'customer_feedback_items_section_id_fkey',
+        addSql:
+          'ALTER TABLE `customer_feedback_items` ADD CONSTRAINT `customer_feedback_items_section_id_fkey` FOREIGN KEY (`section_id`) REFERENCES `customer_feedback_sections`(`id`) ON DELETE SET NULL ON UPDATE CASCADE'
+      },
+      {
+        table: 'customer_feedback_items',
+        referencedTable: 'customer_releases',
+        constraintName: 'customer_feedback_items_release_id_fkey',
+        addSql:
+          'ALTER TABLE `customer_feedback_items` ADD CONSTRAINT `customer_feedback_items_release_id_fkey` FOREIGN KEY (`release_id`) REFERENCES `customer_releases`(`id`) ON DELETE SET NULL ON UPDATE CASCADE'
+      },
+      {
+        table: 'customer_feedback_items',
+        referencedTable: 'users',
+        constraintName: 'customer_feedback_items_created_by_id_fkey',
+        addSql:
+          'ALTER TABLE `customer_feedback_items` ADD CONSTRAINT `customer_feedback_items_created_by_id_fkey` FOREIGN KEY (`created_by_id`) REFERENCES `users`(`id`) ON DELETE SET NULL ON UPDATE CASCADE'
+      },
+      {
+        table: 'feedback_work_item_links',
+        referencedTable: 'customer_feedback_items',
+        constraintName: 'feedback_work_item_links_feedback_id_fkey',
+        addSql:
+          'ALTER TABLE `feedback_work_item_links` ADD CONSTRAINT `feedback_work_item_links_feedback_id_fkey` FOREIGN KEY (`feedback_id`) REFERENCES `customer_feedback_items`(`id`) ON DELETE CASCADE ON UPDATE CASCADE'
+      },
+      {
+        table: 'feedback_work_item_links',
+        referencedTable: 'work_items',
+        constraintName: 'feedback_work_item_links_work_item_id_fkey',
+        addSql:
+          'ALTER TABLE `feedback_work_item_links` ADD CONSTRAINT `feedback_work_item_links_work_item_id_fkey` FOREIGN KEY (`work_item_id`) REFERENCES `work_items`(`id`) ON DELETE CASCADE ON UPDATE CASCADE'
+      },
+      {
+        table: 'feedback_work_item_links',
+        referencedTable: 'users',
+        constraintName: 'feedback_work_item_links_created_by_id_fkey',
+        addSql:
+          'ALTER TABLE `feedback_work_item_links` ADD CONSTRAINT `feedback_work_item_links_created_by_id_fkey` FOREIGN KEY (`created_by_id`) REFERENCES `users`(`id`) ON DELETE SET NULL ON UPDATE CASCADE'
+      },
+      {
+        table: 'customer_feedback_logs',
+        referencedTable: 'customer_feedback_items',
+        constraintName: 'customer_feedback_logs_feedback_id_fkey',
+        addSql:
+          'ALTER TABLE `customer_feedback_logs` ADD CONSTRAINT `customer_feedback_logs_feedback_id_fkey` FOREIGN KEY (`feedback_id`) REFERENCES `customer_feedback_items`(`id`) ON DELETE CASCADE ON UPDATE CASCADE'
+      },
+      {
+        table: 'customer_feedback_logs',
+        referencedTable: 'users',
+        constraintName: 'customer_feedback_logs_operator_id_fkey',
+        addSql:
+          'ALTER TABLE `customer_feedback_logs` ADD CONSTRAINT `customer_feedback_logs_operator_id_fkey` FOREIGN KEY (`operator_id`) REFERENCES `users`(`id`) ON DELETE SET NULL ON UPDATE CASCADE'
+      }
+    ]
+  },
+  {
+    id: '20261211_010_rbac_roles_and_permissions',
+    description: '新增多角色 RBAC 权限管理表（roles、role_permissions、user_roles）',
+    tables: [
+      {
+        name: 'roles',
+        createSql: `
+CREATE TABLE IF NOT EXISTS \`roles\` (
+  \`id\` INTEGER NOT NULL AUTO_INCREMENT,
+  \`code\` VARCHAR(64) NOT NULL,
+  \`name\` VARCHAR(64) NOT NULL,
+  \`description\` VARCHAR(255) NULL,
+  \`color\` VARCHAR(20) NOT NULL DEFAULT '#2563eb',
+  \`is_system\` BOOLEAN NOT NULL DEFAULT false,
+  \`is_super_admin\` BOOLEAN NOT NULL DEFAULT false,
+  \`sort_order\` INTEGER NOT NULL DEFAULT 100,
+  \`created_at\` DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+  \`updated_at\` DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+
+  UNIQUE INDEX \`roles_code_key\`(\`code\`),
+  UNIQUE INDEX \`roles_name_key\`(\`name\`),
+  INDEX \`roles_sort_order_idx\`(\`sort_order\`),
+  PRIMARY KEY (\`id\`)
+) DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
+        `.trim(),
+        columns: [
+          { name: 'id', definitionSql: 'INTEGER NOT NULL AUTO_INCREMENT' },
+          { name: 'code', definitionSql: "VARCHAR(64) NOT NULL DEFAULT ''" },
+          { name: 'name', definitionSql: "VARCHAR(64) NOT NULL DEFAULT ''" },
+          { name: 'description', definitionSql: 'VARCHAR(255) NULL' },
+          { name: 'color', definitionSql: "VARCHAR(20) NOT NULL DEFAULT '#2563eb'" },
+          { name: 'is_system', definitionSql: 'BOOLEAN NOT NULL DEFAULT false' },
+          { name: 'is_super_admin', definitionSql: 'BOOLEAN NOT NULL DEFAULT false' },
+          { name: 'sort_order', definitionSql: 'INTEGER NOT NULL DEFAULT 100' },
+          { name: 'created_at', definitionSql: 'DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3)' },
+          { name: 'updated_at', definitionSql: 'DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3)' }
+        ]
+      },
+      {
+        name: 'role_permissions',
+        createSql: `
+CREATE TABLE IF NOT EXISTS \`role_permissions\` (
+  \`role_id\` INTEGER NOT NULL,
+  \`permission_code\` VARCHAR(64) NOT NULL,
+  \`created_at\` DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+
+  INDEX \`role_permissions_permission_code_idx\`(\`permission_code\`),
+  PRIMARY KEY (\`role_id\`, \`permission_code\`)
+) DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
+        `.trim(),
+        columns: [
+          { name: 'role_id', definitionSql: 'INTEGER NOT NULL DEFAULT 0' },
+          { name: 'permission_code', definitionSql: "VARCHAR(64) NOT NULL DEFAULT ''" },
+          { name: 'created_at', definitionSql: 'DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3)' }
+        ]
+      },
+      {
+        name: 'user_roles',
+        createSql: `
+CREATE TABLE IF NOT EXISTS \`user_roles\` (
+  \`user_id\` INTEGER NOT NULL,
+  \`role_id\` INTEGER NOT NULL,
+  \`created_at\` DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+
+  INDEX \`user_roles_role_id_idx\`(\`role_id\`),
+  PRIMARY KEY (\`user_id\`, \`role_id\`)
+) DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
+        `.trim(),
+        columns: [
+          { name: 'user_id', definitionSql: 'INTEGER NOT NULL DEFAULT 0' },
+          { name: 'role_id', definitionSql: 'INTEGER NOT NULL DEFAULT 0' },
+          { name: 'created_at', definitionSql: 'DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3)' }
+        ]
+      }
+    ],
+    foreignKeys: [
+      {
+        table: 'role_permissions',
+        referencedTable: 'roles',
+        constraintName: 'role_permissions_role_id_fkey',
+        addSql:
+          'ALTER TABLE `role_permissions` ADD CONSTRAINT `role_permissions_role_id_fkey` FOREIGN KEY (`role_id`) REFERENCES `roles`(`id`) ON DELETE CASCADE ON UPDATE CASCADE'
+      },
+      {
+        table: 'user_roles',
+        referencedTable: 'users',
+        constraintName: 'user_roles_user_id_fkey',
+        addSql:
+          'ALTER TABLE `user_roles` ADD CONSTRAINT `user_roles_user_id_fkey` FOREIGN KEY (`user_id`) REFERENCES `users`(`id`) ON DELETE CASCADE ON UPDATE CASCADE'
+      },
+      {
+        table: 'user_roles',
+        referencedTable: 'roles',
+        constraintName: 'user_roles_role_id_fkey',
+        addSql:
+          'ALTER TABLE `user_roles` ADD CONSTRAINT `user_roles_role_id_fkey` FOREIGN KEY (`role_id`) REFERENCES `roles`(`id`) ON DELETE CASCADE ON UPDATE CASCADE'
       }
     ]
   },

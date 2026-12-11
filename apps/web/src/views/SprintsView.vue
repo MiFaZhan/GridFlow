@@ -103,11 +103,17 @@ const carryOverVisible = ref(false)
 const importVisible = ref(false)
 const exportVisible = ref(false)
 
+const canManageSprint = computed(() => auth.can('sprint:manage'))
+const canManageAllWorkItems = computed(() => auth.can('work_item:manage_all'))
+const canWriteWorkItems = computed(() => auth.canAny(['work_item:write', 'work_item:manage_all']))
+const canImportWorkItems = computed(() => auth.can('work_item:import'))
+const canExportWorkItems = computed(() => auth.can('work_item:export'))
+
 const currentSprint = computed(
   () => workspace.sprints.find((s) => s.id === selectedSprintId.value) ?? null
 )
 const isSprintReadonly = computed(
-  () => !auth.isAdmin && currentSprint.value?.status === 'CLOSED'
+  () => !canWriteWorkItems.value || (!canManageAllWorkItems.value && currentSprint.value?.status === 'CLOSED')
 )
 
 const kpi = computed(() => {
@@ -467,7 +473,7 @@ function clearFilters() {
                 {{ sprintDaysLeft.text }}
               </span>
               <el-button
-                v-if="auth.isAdmin"
+                v-if="canManageSprint"
                 size="small"
                 link
                 :icon="Edit"
@@ -479,18 +485,22 @@ function clearFilters() {
                 v-if="isSprintReadonly"
                 class="sprint-readonly"
               >
-                已归档只读（仅管理员可修改）
+                {{
+                  !canWriteWorkItems
+                    ? '当前账号仅只读查看'
+                    : '已归档只读（需「全局需求管理」权限）'
+                }}
               </span>
             </template>
           </div>
         </div>
 
         <div class="sprint-actions">
-          <el-button v-if="auth.isAdmin" size="small" :icon="Plus" @click="openCreateSprint">
+          <el-button v-if="canManageSprint" size="small" :icon="Plus" @click="openCreateSprint">
             新建迭代
           </el-button>
           <el-button
-            v-if="auth.isAdmin && currentSprint && currentSprint.status !== 'CLOSED'"
+            v-if="canManageSprint && currentSprint && currentSprint.status !== 'CLOSED'"
             size="small"
             type="warning"
             plain
@@ -499,11 +509,11 @@ function clearFilters() {
           >
             结束并结转
           </el-button>
-          <el-button v-if="auth.isAdmin" size="small" :icon="Upload" @click="importVisible = true">
+          <el-button v-if="canImportWorkItems" size="small" :icon="Upload" @click="importVisible = true">
             导入 Excel
           </el-button>
           <el-button
-            v-if="currentSprint"
+            v-if="currentSprint && canExportWorkItems"
             size="small"
             :icon="Download"
             @click="exportVisible = true"
@@ -598,10 +608,10 @@ function clearFilters() {
           你可以直接上传工作区里的 <code class="font-mono-code">2026-12迭代计划排期.xlsx</code> 一键导入历史迭代，或者手动新建第一个双周迭代。
         </p>
         <div class="flex items-center justify-center gap-3 pt-2">
-          <el-button v-if="auth.isAdmin" type="primary" :icon="Upload" @click="importVisible = true">
+          <el-button v-if="canImportWorkItems" type="primary" :icon="Upload" @click="importVisible = true">
             一键导入历史 Excel
           </el-button>
-          <el-button v-if="auth.isAdmin" :icon="Plus" @click="openCreateSprint">新建迭代</el-button>
+          <el-button v-if="canManageSprint" :icon="Plus" @click="openCreateSprint">新建迭代</el-button>
         </div>
       </div>
     </div>

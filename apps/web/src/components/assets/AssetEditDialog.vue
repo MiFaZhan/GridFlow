@@ -7,6 +7,7 @@ import { assetTitles } from '@proj-manager/shared'
 import { assetApi } from '@/api'
 import { useWorkspaceStore } from '@/stores/workspace'
 import { useAssetsStore } from '@/stores/assets'
+import { useAuthStore } from '@/stores/auth'
 import { fields, type Field } from './fields'
 
 const props = defineProps<{
@@ -18,6 +19,7 @@ const emit = defineEmits<{ close: [] }>()
 
 const workspace = useWorkspaceStore()
 const assets = useAssetsStore()
+const auth = useAuthStore()
 
 const form = reactive<Record<string, string | number | null | undefined>>({})
 const servers = ref<AssetServerDTO[]>([])
@@ -49,13 +51,22 @@ const sections = computed<FieldSection[]>(() => {
     { title: '基础信息', items: pick(['name', 'provider', 'ip', 'env', 'status', 'expireAt', 'purpose']) },
     { title: 'SSH 登录凭据', items: pick(['sshAccount', 'sshPort', 'sshPassword']) },
     { title: '运维面板配置', items: pick(['panelType', 'panelUrl', 'panelAccount', 'panelPassword']) },
-    { title: '归属关联与备注', items: pick(['projectId', 'cloudAccountId', 'remark']) }
+    {
+      title: '归属关联与备注',
+      items: pick(
+        auth.can('asset:cloud_account:view') ? ['projectId', 'cloudAccountId', 'remark'] : ['projectId', 'remark']
+      )
+    }
   ]
 })
 
 onMounted(async () => {
-  if (props.kind === 'services') servers.value = await assetApi.list('servers')
-  if (props.kind === 'servers') clouds.value = await assetApi.list('cloudAccounts')
+  if (props.kind === 'services' && auth.canAny(['asset:server:view', 'asset:service:manage'])) {
+    servers.value = await assetApi.list('servers').catch(() => [])
+  }
+  if (props.kind === 'servers' && auth.can('asset:cloud_account:view')) {
+    clouds.value = await assetApi.list('cloudAccounts').catch(() => [])
+  }
 })
 
 function selectHost(serverId: number | null | undefined) {

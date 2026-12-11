@@ -55,11 +55,11 @@ async function confirmReview() {
     kind="miniPrograms"
     footer-hint="列表自动按年审紧急程度置顶排序（已逾期红标 / 30天内临期黄标）· 管理员可点击「完成年审」一键顺延一年"
   >
-    <template #table="{ rows, edit, remove, isAdmin, hasActiveFilters, resetFilters }">
+    <template #table="{ rows, edit, remove, canEdit, hasActiveFilters, resetFilters }">
       <table
         class="pm-grid-table pm-table-sticky-left"
-        :class="{ 'pm-table-sticky-right': isAdmin }"
-        :style="{ minWidth: isAdmin ? '1160px' : '992px' }"
+        :class="{ 'pm-table-sticky-right': canEdit }"
+        :style="{ minWidth: canEdit ? '1160px' : '992px' }"
       >
         <colgroup>
           <col style="width: 142px" />
@@ -68,7 +68,7 @@ async function confirmReview() {
           <col style="width: 168px" />
           <col style="width: 146px" />
           <col style="width: 144px" />
-          <col v-if="isAdmin" style="width: 168px" />
+          <col v-if="canEdit" style="width: 168px" />
         </colgroup>
 
         <thead>
@@ -79,13 +79,13 @@ async function confirmReview() {
             <th>AppSecret</th>
             <th>管理员 / 联系方式</th>
             <th>年审到期日</th>
-            <th v-if="isAdmin" style="text-align: right">操作</th>
+            <th v-if="canEdit" style="text-align: right">操作</th>
           </tr>
         </thead>
 
         <tbody>
           <tr v-if="rows.length === 0">
-            <td :colspan="isAdmin ? 7 : 6" class="asset-empty-td">
+            <td :colspan="canEdit ? 7 : 6" class="asset-empty-td">
               <div class="text-sm font-medium text-slate-600">
                 {{ hasActiveFilters ? '当前筛选条件下没有匹配的小程序' : '暂无微信小程序记录' }}
               </div>
@@ -93,7 +93,7 @@ async function confirmReview() {
                 <el-button v-if="hasActiveFilters" size="small" link type="primary" @click="resetFilters">
                   重置筛选条件
                 </el-button>
-                <el-button v-else-if="isAdmin" size="small" type="primary" @click="edit()">
+                <el-button v-else-if="canEdit" size="small" type="primary" @click="edit()">
                   新增第一个小程序
                 </el-button>
               </div>
@@ -157,7 +157,7 @@ async function confirmReview() {
             </td>
 
             <!-- Actions -->
-            <td v-if="isAdmin" class="pm-grid-cell" style="text-align: right">
+            <td v-if="canEdit" class="pm-grid-cell" style="text-align: right">
               <div class="asset-action-group">
                 <el-button link type="success" size="small" @click="openReview(row)">完成年审</el-button>
                 <el-button link type="primary" size="small" @click="edit(row)">编辑</el-button>
