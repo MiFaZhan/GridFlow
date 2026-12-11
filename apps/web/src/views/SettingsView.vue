@@ -1168,7 +1168,7 @@ onMounted(() => {
           <div class="pm-card mt-4 p-4 text-xs text-slate-600 leading-6">
             <p class="mb-1 font-semibold text-slate-700">怎么用</p>
             <p>MCP 端点：<code>POST /api/mcp</code>，Header <code>Authorization: Bearer &lt;令牌&gt;</code></p>
-            <p>CLI：<code>gf mine</code> ／ <code>gf add --desc "..."</code> ／ <code>gf status &lt;id&gt; 待上线</code></p>
+            <p>CLI：<code>gridflow mine</code> ／ <code>gridflow add --desc "..."</code> ／ <code>gridflow status &lt;id&gt; 待上线</code></p>
             <p>令牌文件默认读取 <code>~/.gridflow/mcp-token.txt</code>，也可用环境变量 <code>GF_TOKEN</code></p>
           </div>
         </el-tab-pane>

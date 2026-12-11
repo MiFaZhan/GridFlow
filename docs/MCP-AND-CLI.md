@@ -63,21 +63,26 @@ Content-Type: application/json
 }
 ```
 
-## 3. CLI（`gf`）
+## 3. CLI（`gridflow`，可简写 `gf`）
 
 ```bash
-gf help                                      # 帮助
-gf mine                                      # 我当前迭代未完成的任务（最常用）
-gf status 12 待上线                           # 回填状态（支持中文状态名）
-gf add --desc "登录加验证码" --project 1 --sprint 1 --type REQ --priority P1
-gf logs 12                                   # 变更轨迹
-gf work_items list --onlyMine true --pageSize 20
-gf sprints list
-gf assets servers
-gf system meta --json
+gridflow help                                # 帮助
+gridflow mine                                # 我当前迭代未完成的任务（最常用）
+gridflow status 12 待上线                     # 回填状态（支持中文状态名）
+gridflow add --desc "登录加验证码" --project 1 --sprint 1 --type REQ --priority P1
+gridflow logs 12                             # 变更轨迹
+gridflow work_items list --onlyMine true --pageSize 20
+gridflow sprints list
+gridflow assets servers
+gridflow system meta --json
 ```
 
-- 安装：`install -m 755 tools/gf-cli/gf.mjs ~/.local/bin/gf`
+- 安装：
+  ```bash
+  install -m 755 tools/cli/gridflow.mjs ~/.local/bin/gridflow
+  ln -sf ~/.local/bin/gridflow ~/.local/bin/gf   # 可选短别名
+  ```
+- 命名说明：命令名取 `gridflow`（明确无歧义）。`gf` 是 **GoFrame 官方 CLI 的名字**，装了 GoFrame 会撞名，因此只作为可选软链，且 `~/.local/bin` 在 PATH 中靠前会遮住它——团队机器上装 GoFrame 前先删掉这个软链。
 - 令牌：默认读 `~/.gridflow/mcp-token.txt`，可用 `GF_TOKEN` 覆盖
 - 地址：默认 `http://127.0.0.1:3001`，失败自动回落 `http://100.96.247.26:8096`，`GF_BASE` 可覆盖
 - 输出：默认中文表格（状态/类型显示中文标签），`--json` 输出原始 JSON 便于管道

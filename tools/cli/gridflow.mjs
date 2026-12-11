@@ -1,15 +1,15 @@
 #!/usr/bin/env node
 /**
- * gf —— GridFlow 命令行入口（MCP 客户端）
+ * gridflow —— GridFlow 命令行入口（MCP 客户端）
  *
  * 设计原则：CLI 不重复实现业务逻辑，它只是 MCP 端点 `POST /api/mcp` 的一个薄客户端。
  * 因此服务端新增 action 时，CLI 无需改动即可使用。
  *
  * 用法：
- *   gf                              查看帮助
- *   gf mine                         我当前迭代里没做完的任务（最常用）
- *   gf <domain> <action> [--k v]    通用调用，domain 见 gf help
- *   gf ack <id> <状态>              把某条任务改成指定完成状态
+ *   gridflow                        查看帮助
+ *   gridflow mine                   我当前迭代里没做完的任务（最常用）
+ *   gridflow <domain> <action> [--k v]   通用调用，domain 见 gridflow help
+ *   gridflow status <id> <状态>         把某条任务改成指定完成状态
  *
  * 环境：
  *   GF_TOKEN   API 令牌（默认读 ~/.gridflow/mcp-token.txt）
@@ -28,22 +28,22 @@ const FALLBACK_BASES = ['http://127.0.0.1:3001', 'http://100.96.247.26:8096']
 
 const DOMAINS = ['projects', 'sprints', 'work_items', 'assets', 'system', 'yunxiao']
 
-const HELP = `gf —— GridFlow 命令行
+const HELP = `gridflow —— GridFlow 命令行
 
 常用：
-  gf mine                                    我当前迭代未完成的任务
-  gf status <id> <状态码|状态名>              回填状态（如 gf status 12 待上线）
-  gf add --desc "描述" [--project 1] [--sprint 1] [--type REQ] [--priority P1]
-  gf logs <id>                               看某条任务的变更轨迹
+  gridflow mine                              我当前迭代未完成的任务
+  gridflow status <id> <状态码|状态名>        回填状态（如 gridflow status 12 待上线）
+  gridflow add --desc "描述" [--project 1] [--sprint 1] [--type REQ] [--priority P1]
+  gridflow logs <id>                         看某条任务的变更轨迹
 
 通用（与 MCP 工具完全一致）：
-  gf <domain> <action> [--key value ...]
+  gridflow <domain> <action> [--key value ...]
   domain: ${DOMAINS.join(' | ')}
 
-  例：gf work_items list --onlyMine true --pageSize 20
-      gf sprints list
-      gf assets servers
-      gf system meta
+  例：gridflow work_items list --onlyMine true --pageSize 20
+      gridflow sprints list
+      gridflow assets servers
+      gridflow system meta
 
 参数：
   --json        输出原始 JSON
@@ -274,7 +274,7 @@ async function main() {
 
   if (first === 'status') {
     if (!second || !third) {
-      console.error('用法：gf status <id> <状态码|状态名>')
+      console.error('用法：gridflow status <id> <状态码|状态名>')
       process.exit(2)
     }
     await loadMeta(baseList, token)
@@ -302,7 +302,7 @@ async function main() {
     const params = normalizeParams(flags)
     if (!params.description && params.desc) params.description = params.desc
     if (!params.description) {
-      console.error('用法：gf add --desc "描述" [--project 1] [--sprint 1]')
+      console.error('用法：gridflow add --desc "描述" [--project 1] [--sprint 1]')
       process.exit(2)
     }
     if (!params.projectId && params.project) params.projectId = Number(params.project)
