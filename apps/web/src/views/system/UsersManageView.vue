@@ -69,7 +69,9 @@ const userForm = reactive({
   username: '',
   realName: '',
   password: '',
-  roleIds: [] as number[]
+  roleIds: [] as number[],
+  /** AGENT = 给 Agent 用的 API 主体，只能凭 Token 访问，不能密码登录 */
+  kind: 'HUMAN' as 'HUMAN' | 'AGENT'
 })
 
 // Reset password dialog
@@ -255,7 +257,8 @@ function openCreateUser() {
     username: '',
     realName: '',
     password: '',
-    roleIds: defaultMemberRoleId.value ? [defaultMemberRoleId.value] : []
+    roleIds: defaultMemberRoleId.value ? [defaultMemberRoleId.value] : [],
+    kind: 'HUMAN'
   })
   userDialogVisible.value = true
 }
@@ -266,7 +269,8 @@ function openEditUser(u: UserDTO) {
     username: u.username,
     realName: u.realName,
     password: '',
-    roleIds: u.roles.map((r) => r.id)
+    roleIds: u.roles.map((r) => r.id),
+    kind: u.kind === 'AGENT' ? 'AGENT' : 'HUMAN'
   })
   userDialogVisible.value = true
 }
@@ -301,7 +305,8 @@ async function saveUser() {
       await userApi.update(editingUserId.value, {
         realName,
         username: userForm.username.trim(),
-        roleIds: [...userForm.roleIds]
+        roleIds: [...userForm.roleIds],
+        kind: userForm.kind
       })
       ElMessage.success(`已更新成员「${realName}」`)
       userDialogVisible.value = false
@@ -313,7 +318,8 @@ async function saveUser() {
         username: userForm.username.trim() || undefined,
         realName,
         password: userForm.password || undefined,
-        roleIds: [...userForm.roleIds]
+        roleIds: [...userForm.roleIds],
+        kind: userForm.kind
       })
       userDialogVisible.value = false
       Object.assign(credentialResult, {
@@ -331,6 +337,10 @@ async function saveUser() {
 }
 
 function openResetPasswordDialog(u: UserDTO) {
+  if (u.kind === 'AGENT') {
+    ElMessage.info('Agent 账号不使用密码登录，无需重置密码')
+    return
+  }
   resetTargetUser.value = u
   resetMode.value = 'default'
   resetCustomPassword.value = ''
@@ -651,7 +661,15 @@ onMounted(async () => {
             <template #default="{ row }">
               <div class="flex flex-wrap gap-1.5">
                 <span
-                  v-for="r in row.roles"
+                  v-if="row.kind === 'AGENT'"
+                  class="pm-pill compact-pill"
+                  style="color: #b45309; background: #fffbeb; border-color: #fcd34d"
+                >
+                  <span class="pm-pill-dot" style="background: #d97706" />
+                  Agent
+                </span>
+                <span
+                  v-for="r in row.kind === 'AGENT' ? [] : row.roles"
                   :key="r.id"
                   class="pm-pill compact-pill"
                   :style="{
@@ -664,7 +682,7 @@ onMounted(async () => {
                   {{ r.name }}
                 </span>
                 <span
-                  v-if="!row.roles || row.roles.length === 0"
+                  v-if="row.kind !== 'AGENT' && (!row.roles || row.roles.length === 0)"
                   class="pm-pill compact-pill"
                   style="color: #64748b; background: #f8fafc; border-color: #e2e8f0"
                 >
@@ -851,6 +869,21 @@ onMounted(async () => {
           </div>
         </el-form-item>
 
+        <el-form-item label="账号属性">
+          <el-switch
+            v-model="userForm.kind"
+            active-value="AGENT"
+            inactive-value="HUMAN"
+            active-text="Agent（仅 API Token，不能密码登录）"
+            inactive-text="人类账号（可密码登录）"
+            inline-prompt
+            style="--el-switch-on-color: #d97706"
+          />
+          <div v-if="userForm.kind === 'AGENT'" class="text-[11px] text-amber-600 mt-1">
+            Agent 不能用密码登录；请到「API 令牌」页为它生成令牌，并把它设为任务负责人。
+          </div>
+        </el-form-item>
+
         <el-form-item label="角色权限（支持多选，权限取并集）">
           <div class="role-picker">
             <button
@@ -885,7 +918,10 @@ onMounted(async () => {
           </div>
         </el-form-item>
 
-        <el-form-item v-if="!editingUserId" label="初始密码（留空则使用系统默认密码）">
+        <el-form-item
+          v-if="!editingUserId && userForm.kind !== 'AGENT'"
+          label="初始密码（留空则使用系统默认密码）"
+        >
           <el-input
             v-model="userForm.password"
             type="password"
