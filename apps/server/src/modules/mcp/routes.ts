@@ -11,7 +11,7 @@ import { env } from '../../config/env.js'
  *   既能覆盖全部功能，又不会把几十个工具 schema 塞进模型上下文。
  */
 
-type HttpMethod = 'GET' | 'POST' | 'PATCH' | 'DELETE'
+type HttpMethod = 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE'
 
 interface ActionSpec {
   method: HttpMethod
@@ -68,7 +68,10 @@ const ROUTES: Record<string, Record<string, ActionSpec>> = {
     analytics_overview: { method: 'GET', path: '/api/analytics/overview' },
     login_logs: { method: 'GET', path: '/api/system/login-logs' },
     operation_logs: { method: 'GET', path: '/api/system/operation-logs' },
-    users: { method: 'GET', path: '/api/users' }
+    users: { method: 'GET', path: '/api/users' },
+    users_create: { method: 'POST', path: '/api/users', body: true },
+    users_update: { method: 'PATCH', path: '/api/users/:id', body: true },
+    meta_update: { method: 'PUT', path: '/api/work-item-meta', body: true }
   },
   yunxiao: {
     config: { method: 'GET', path: '/api/yunxiao/config' },
@@ -88,7 +91,7 @@ const TOOL_DESCRIPTIONS: Record<string, string> = {
   assets:
     '资源台账。action=summary 总览|servers 服务器列表|server_detail 单台详情|services 服务与端口|redis_map Redis 0~15 槽位占用|mini_programs 小程序|cloud_accounts 云账号|domains 域名|domain_records 某域名解析记录|audit_logs 台账审计。',
   system:
-    '系统与统计。action=me 当前身份|meta 工作项类型与状态配置|analytics_overview 全局统计|login_logs 登录日志|operation_logs 操作日志|users 成员列表。',
+    '系统与统计。action=me 当前身份|meta 查工作项类型与状态配置|meta_update 改配置（body 传完整 types/statuses）|analytics_overview 全局统计|login_logs 登录日志|operation_logs 操作日志|users 成员列表|users_create 建成员（kind=HUMAN/AGENT）|users_update 改成员。',
   yunxiao:
     '阿里云效集成（需先在网页里绑定 PAT）。action=config|repos|pipeline_groups|pipelines。未绑定时返回空或错误。'
 }

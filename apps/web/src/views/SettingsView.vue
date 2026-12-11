@@ -47,12 +47,12 @@ const users = ref<UserDTO[]>([])
 const loadingUsers = ref(false)
 const userDialogVisible = ref(false)
 const editingUserId = ref<number | null>(null)
+// 角色是唯一入口：AGENT 只是角色的一个取值（内部映射成 kind=AGENT + role=MEMBER）
 const userForm = reactive({
   username: '',
   realName: '',
   password: '',
-  role: 'MEMBER' as UserRole,
-  kind: 'HUMAN' as 'HUMAN' | 'AGENT'
+  role: 'MEMBER' as UserRole | 'AGENT'
 })
 
 // API 令牌（MCP / CLI / Agent 用）
@@ -346,13 +346,7 @@ async function removeProject(p: ProjectDTO) {
 
 function openCreateUser() {
   editingUserId.value = null
-  Object.assign(userForm, {
-    username: '',
-    realName: '',
-    password: '',
-    role: 'MEMBER',
-    kind: 'HUMAN'
-  })
+  Object.assign(userForm, { username: '', realName: '', password: '', role: 'MEMBER' })
   userDialogVisible.value = true
 }
 
@@ -362,8 +356,7 @@ function openEditUser(u: UserDTO) {
     username: u.username,
     realName: u.realName,
     password: '',
-    role: u.role,
-    kind: u.kind || 'HUMAN'
+    role: u.kind === 'AGENT' ? 'AGENT' : u.role
   })
   userDialogVisible.value = true
 }
@@ -390,8 +383,8 @@ async function saveUser() {
     await userApi.update(editingUserId.value, {
       realName: userForm.realName.trim(),
       username: userForm.username.trim(),
-      role: userForm.role,
-      kind: userForm.kind
+      role: userForm.role === 'AGENT' ? 'MEMBER' : userForm.role,
+      kind: userForm.role === 'AGENT' ? 'AGENT' : 'HUMAN'
     })
     ElMessage.success('成员信息已更新')
   } else {
@@ -399,8 +392,8 @@ async function saveUser() {
       username: userForm.username.trim() || undefined,
       realName: userForm.realName.trim(),
       password: userForm.password || undefined,
-      role: userForm.role,
-      kind: userForm.kind
+      role: userForm.role === 'AGENT' ? 'MEMBER' : userForm.role,
+      kind: userForm.role === 'AGENT' ? 'AGENT' : 'HUMAN'
     })
     ElMessage.success(
       `已创建成员「${res.user.realName}」，账号：${res.user.username}，初始密码：${res.initialPassword}`
@@ -746,21 +739,20 @@ onMounted(() => {
             </div>
             <el-table v-else :data="users" size="small" :class="{ 'is-dimmed': loadingUsers }">
               <el-table-column prop="realName" label="姓名" width="140" />
-              <el-table-column label="类型" width="90">
-                <template #default="{ row }">
-                  <el-tag size="small" :type="row.kind === 'AGENT' ? 'warning' : 'info'" effect="plain">
-                    {{ row.kind === 'AGENT' ? 'Agent' : '人' }}
-                  </el-tag>
-                </template>
-              </el-table-column>
               <el-table-column prop="username" label="登录账号" width="160">
                 <template #default="{ row }">
                   <span class="font-mono-code text-xs">{{ row.username }}</span>
                 </template>
               </el-table-column>
-              <el-table-column label="角色" width="120">
+              <el-table-column label="角色" width="130">
                 <template #default="{ row }">
-                  <el-tag size="small" :type="row.role === 'ADMIN' ? 'danger' : 'info'" effect="light">
+                  <el-tag
+                    v-if="row.kind === 'AGENT'"
+                    size="small"
+                    type="warning"
+                    effect="light"
+                  >Agent</el-tag>
+                  <el-tag v-else size="small" :type="row.role === 'ADMIN' ? 'danger' : 'info'" effect="light">
                     {{ row.role === 'ADMIN' ? '管理员' : '研发成员' }}
                   </el-tag>
                 </template>
@@ -801,6 +793,7 @@ onMounted(() => {
                     解绑
                   </el-button>
                   <el-button
+                    v-if="row.kind !== 'AGENT'"
                     link
                     type="primary"
                     :disabled="row.id === auth.user?.id"
@@ -1386,22 +1379,17 @@ onMounted(() => {
             placeholder="留空按姓名自动生成全拼，例如：shanxiaonan"
           />
         </el-form-item>
-        <el-form-item label="账号类型">
-          <el-radio-group v-model="userForm.kind" :disabled="Boolean(editingUserId)">
-            <el-radio-button label="HUMAN">人（可密码登录）</el-radio-button>
-            <el-radio-button label="AGENT">Agent（仅 API Token）</el-radio-button>
-          </el-radio-group>
-          <div v-if="userForm.kind === 'AGENT'" class="text-xs text-slate-500 mt-1">
-            Agent 账号不能密码登录，只能通过「API 令牌」页生成的 Token 访问；把它设为任务负责人即可在「我的任务」里查到。
-          </div>
-        </el-form-item>
         <el-form-item label="角色">
           <el-select v-model="userForm.role" class="w-full" :disabled="editingUserId === auth.user?.id">
             <el-option label="研发成员" value="MEMBER" />
             <el-option label="管理员" value="ADMIN" />
+            <el-option label="Agent（仅 API Token，不能密码登录）" value="AGENT" />
           </el-select>
+          <div v-if="userForm.role === 'AGENT'" class="text-xs text-slate-500 mt-1">
+            Agent 只能通过「API 令牌」页生成的 Token 访问；把它设为任务负责人，就能在「我的任务」里查到自己的活。
+          </div>
         </el-form-item>
-        <el-form-item v-if="!editingUserId && userForm.kind !== 'AGENT'" label="初始密码（留空则使用默认密码 123456）">
+        <el-form-item v-if="!editingUserId && userForm.role !== 'AGENT'" label="初始密码（留空则使用默认密码 123456）">
           <el-input v-model="userForm.password" type="password" show-password placeholder="留空默认为 123456" />
         </el-form-item>
       </el-form>
