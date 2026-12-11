@@ -90,7 +90,6 @@ export const userApi = {
     password?: string
     role?: UserRole
     roleIds?: number[]
-    kind?: 'HUMAN' | 'AGENT'
   }) {
     const { data } = await apiClient.post<{ user: UserDTO; initialPassword: string }>(
       '/users',
@@ -105,7 +104,6 @@ export const userApi = {
       realName?: string
       role?: UserRole
       roleIds?: number[]
-      kind?: 'HUMAN' | 'AGENT'
       isActive?: boolean
     }
   ) {

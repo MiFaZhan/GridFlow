@@ -69,9 +69,7 @@ const userForm = reactive({
   username: '',
   realName: '',
   password: '',
-  roleIds: [] as number[],
-  /** AGENT = 给 Agent 用的 API 主体，只能凭 Token 访问，不能密码登录 */
-  kind: 'HUMAN' as 'HUMAN' | 'AGENT'
+  roleIds: [] as number[]
 })
 
 // Reset password dialog
@@ -257,8 +255,7 @@ function openCreateUser() {
     username: '',
     realName: '',
     password: '',
-    roleIds: defaultMemberRoleId.value ? [defaultMemberRoleId.value] : [],
-    kind: 'HUMAN'
+    roleIds: defaultMemberRoleId.value ? [defaultMemberRoleId.value] : []
   })
   userDialogVisible.value = true
 }
@@ -269,8 +266,7 @@ function openEditUser(u: UserDTO) {
     username: u.username,
     realName: u.realName,
     password: '',
-    roleIds: u.roles.map((r) => r.id),
-    kind: u.kind === 'AGENT' ? 'AGENT' : 'HUMAN'
+    roleIds: u.roles.map((r) => r.id)
   })
   userDialogVisible.value = true
 }
@@ -305,8 +301,7 @@ async function saveUser() {
       await userApi.update(editingUserId.value, {
         realName,
         username: userForm.username.trim(),
-        roleIds: [...userForm.roleIds],
-        kind: userForm.kind
+        roleIds: [...userForm.roleIds]
       })
       ElMessage.success(`已更新成员「${realName}」`)
       userDialogVisible.value = false
@@ -318,8 +313,7 @@ async function saveUser() {
         username: userForm.username.trim() || undefined,
         realName,
         password: userForm.password || undefined,
-        roleIds: [...userForm.roleIds],
-        kind: userForm.kind
+        roleIds: [...userForm.roleIds]
       })
       userDialogVisible.value = false
       Object.assign(credentialResult, {
@@ -337,10 +331,6 @@ async function saveUser() {
 }
 
 function openResetPasswordDialog(u: UserDTO) {
-  if (u.kind === 'AGENT') {
-    ElMessage.info('Agent 账号不使用密码登录，无需重置密码')
-    return
-  }
   resetTargetUser.value = u
   resetMode.value = 'default'
   resetCustomPassword.value = ''
@@ -661,15 +651,7 @@ onMounted(async () => {
             <template #default="{ row }">
               <div class="flex flex-wrap gap-1.5">
                 <span
-                  v-if="row.kind === 'AGENT'"
-                  class="pm-pill compact-pill"
-                  style="color: #b45309; background: #fffbeb; border-color: #fcd34d"
-                >
-                  <span class="pm-pill-dot" style="background: #d97706" />
-                  Agent
-                </span>
-                <span
-                  v-for="r in row.kind === 'AGENT' ? [] : row.roles"
+                  v-for="r in row.roles"
                   :key="r.id"
                   class="pm-pill compact-pill"
                   :style="{
@@ -682,7 +664,7 @@ onMounted(async () => {
                   {{ r.name }}
                 </span>
                 <span
-                  v-if="row.kind !== 'AGENT' && (!row.roles || row.roles.length === 0)"
+                  v-if="!row.roles || row.roles.length === 0"
                   class="pm-pill compact-pill"
                   style="color: #64748b; background: #f8fafc; border-color: #e2e8f0"
                 >
@@ -869,31 +851,7 @@ onMounted(async () => {
           </div>
         </el-form-item>
 
-        <el-form-item label="账号属性">
-          <div class="kind-picker">
-            <button
-              type="button"
-              class="kind-option"
-              :class="{ 'is-active': userForm.kind === 'HUMAN' }"
-              @click="userForm.kind = 'HUMAN'"
-            >
-              <span class="kind-title">人类账号</span>
-              <span class="kind-desc">可用密码登录，参与排期与负载</span>
-            </button>
-            <button
-              type="button"
-              class="kind-option"
-              :class="{ 'is-active': userForm.kind === 'AGENT' }"
-              @click="userForm.kind = 'AGENT'"
-            >
-              <span class="kind-title">Agent</span>
-              <span class="kind-desc">仅凭 API Token 访问，不能密码登录</span>
-            </button>
-          </div>
-          <div v-if="userForm.kind === 'AGENT'" class="kind-hint">
-            请在「API 令牌」页为它生成令牌；把它设为任务负责人后，Agent 即可查询并回填自己的任务。
-          </div>
-        </el-form-item>
+
 
         <el-form-item label="角色权限（支持多选，权限取并集）">
           <div class="role-picker">
@@ -930,7 +888,7 @@ onMounted(async () => {
         </el-form-item>
 
         <el-form-item
-          v-if="!editingUserId && userForm.kind !== 'AGENT'"
+          v-if="!editingUserId"
           label="初始密码（留空则使用系统默认密码）"
         >
           <el-input
@@ -1379,51 +1337,4 @@ onMounted(async () => {
   font-weight: 600;
 }
 
-.kind-picker {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 10px;
-}
-
-.kind-option {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  padding: 9px 12px;
-  text-align: left;
-  border: 1px solid var(--border-subtle, #e2e8f0);
-  border-radius: 8px;
-  background: #fff;
-  cursor: pointer;
-  transition: border-color 0.15s ease, background 0.15s ease, box-shadow 0.15s ease;
-}
-
-.kind-option:hover {
-  border-color: #c7d2fe;
-}
-
-.kind-option.is-active {
-  border-color: #2563eb;
-  background: #eff6ff;
-  box-shadow: 0 0 0 3px rgb(37 99 235 / 8%);
-}
-
-.kind-title {
-  font-size: 13px;
-  font-weight: 600;
-  color: var(--text-primary, #0f172a);
-}
-
-.kind-desc {
-  font-size: 11px;
-  line-height: 1.45;
-  color: var(--text-secondary, #64748b);
-}
-
-.kind-hint {
-  margin-top: 6px;
-  font-size: 11px;
-  line-height: 1.5;
-  color: #b45309;
-}
 </style>

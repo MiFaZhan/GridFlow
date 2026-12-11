@@ -54,8 +54,6 @@ model User {
   passwordHash String   @map("password_hash") @db.VarChar(255)
   realName     String   @map("real_name") @db.VarChar(64)
   role         UserRole @default(MEMBER)
-  /** HUMAN 人类账号 / AGENT 由 agent 使用的 API 主体（不可密码登录） */
-  kind         String   @default("HUMAN") @db.VarChar(16)
   isActive     Boolean  @default(true) @map("is_active")
   createdAt    DateTime @default(now()) @map("created_at")
   updatedAt    DateTime @updatedAt @map("updated_at")

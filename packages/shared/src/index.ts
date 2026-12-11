@@ -818,8 +818,6 @@ export interface UserDTO {
   username: string
   realName: string
   role: UserRole
-  /** HUMAN 人类账号；AGENT 由 agent 使用的 API 主体（不可密码登录） */
-  kind: 'HUMAN' | 'AGENT'
   roles: RoleSummaryDTO[]
   isSuperAdmin: boolean
   permissions?: PermissionCode[]

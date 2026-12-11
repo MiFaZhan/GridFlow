@@ -49,8 +49,6 @@ export function formatUser(
     username: string
     realName: string
     role: string
-    /** HUMAN 人类账号 / AGENT 由 agent 使用的 API 主体 */
-    kind?: string
     isActive: boolean
     createdAt: Date
     userRoles?: Array<{
@@ -81,7 +79,6 @@ export function formatUser(
     username: u.username,
     realName: u.realName,
     role: (isSuperAdmin ? 'ADMIN' : 'MEMBER') as 'ADMIN' | 'MEMBER',
-    kind: u.kind === 'AGENT' ? 'AGENT' : 'HUMAN',
     roles,
     isSuperAdmin,
     ...(extra?.permissions ? { permissions: extra.permissions } : {}),
