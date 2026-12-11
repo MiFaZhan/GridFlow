@@ -62,8 +62,32 @@ const ROUTES: Record<string, Record<string, ActionSpec>> = {
     domain_records: { method: 'GET', path: '/api/assets/domains/:id/records' },
     audit_logs: { method: 'GET', path: '/api/assets/audit-logs' }
   },
+  feedback: {
+    summary: { method: 'GET', path: '/api/feedback/summary' },
+    boards: { method: 'GET', path: '/api/feedback/boards' },
+    board_create: { method: 'POST', path: '/api/feedback/boards', body: true },
+    board_update: { method: 'PATCH', path: '/api/feedback/boards/:id', body: true },
+    board_delete: { method: 'DELETE', path: '/api/feedback/boards/:id' },
+    board_facets: { method: 'GET', path: '/api/feedback/boards/:id/facets' },
+    board_releases: { method: 'GET', path: '/api/feedback/boards/:id/releases' },
+    board_release_create: { method: 'POST', path: '/api/feedback/boards/:id/releases', body: true },
+    items: { method: 'GET', path: '/api/feedback/items' },
+    item_create: { method: 'POST', path: '/api/feedback/items', body: true },
+    item_update: { method: 'PATCH', path: '/api/feedback/items/:id', body: true },
+    item_delete: { method: 'DELETE', path: '/api/feedback/items/:id' },
+    item_logs: { method: 'GET', path: '/api/feedback/items/:id/logs' },
+    item_convert: { method: 'POST', path: '/api/feedback/items/:id/convert', body: true },
+    items_batch_create: { method: 'POST', path: '/api/feedback/items/batch-create', body: true },
+    items_batch_update: { method: 'POST', path: '/api/feedback/items/batch-update', body: true }
+  },
   system: {
     me: { method: 'GET', path: '/api/auth/me' },
+    roles: { method: 'GET', path: '/api/roles' },
+    role_create: { method: 'POST', path: '/api/roles', body: true },
+    role_update: { method: 'PATCH', path: '/api/roles/:id', body: true },
+    role_permissions: { method: 'PUT', path: '/api/roles/:id/permissions', body: true },
+    user_permissions: { method: 'GET', path: '/api/users/:id/permissions' },
+    obs_configs: { method: 'GET', path: '/api/storage/obs/configs' },
     meta: { method: 'GET', path: '/api/work-item-meta' },
     analytics_overview: { method: 'GET', path: '/api/analytics/overview' },
     login_logs: { method: 'GET', path: '/api/system/login-logs' },
@@ -77,11 +101,16 @@ const ROUTES: Record<string, Record<string, ActionSpec>> = {
     config: { method: 'GET', path: '/api/yunxiao/config' },
     repos: { method: 'GET', path: '/api/yunxiao/codeup/repositories' },
     pipeline_groups: { method: 'GET', path: '/api/yunxiao/flow/pipeline-groups' },
-    pipelines: { method: 'GET', path: '/api/yunxiao/flow/pipelines' }
+    pipelines: { method: 'GET', path: '/api/yunxiao/flow/pipelines' },
+    configs: { method: 'GET', path: '/api/yunxiao/configs' },
+    config_create: { method: 'POST', path: '/api/yunxiao/configs', body: true },
+    config_update: { method: 'PATCH', path: '/api/yunxiao/configs/:id', body: true }
   }
 }
 
 const TOOL_DESCRIPTIONS: Record<string, string> = {
+  feedback:
+    '客户反馈本（客户产线反馈）。action=summary 汇总|boards 反馈本列表|board_create/board_update/board_delete|board_facets 维度统计|board_releases 版本发布记录|board_release_create|items 反馈条目查询|item_create/item_update/item_delete|item_logs 变更轨迹|item_convert 转为工作项|items_batch_create/items_batch_update。',
   projects:
     '项目（产品线/客户线）与功能模块。action=list|modules|create|update|delete。功能模块不是字典，工作项里写过的模块名会出现在 modules 里。',
   sprints:
@@ -91,9 +120,9 @@ const TOOL_DESCRIPTIONS: Record<string, string> = {
   assets:
     '资源台账。action=summary 总览|servers 服务器列表|server_detail 单台详情|services 服务与端口|redis_map Redis 0~15 槽位占用|mini_programs 小程序|cloud_accounts 云账号|domains 域名|domain_records 某域名解析记录|audit_logs 台账审计。',
   system:
-    '系统与统计。action=me 当前身份|meta 查工作项类型与状态配置|meta_update 改配置（body 传完整 types/statuses）|analytics_overview 全局统计|login_logs 登录日志|operation_logs 操作日志|users 成员列表|users_create 建成员（kind=HUMAN/AGENT）|users_update 改成员。',
+    '系统与统计。action=me 当前身份|meta 查工作项类型与状态配置|meta_update 改配置|analytics_overview 全局统计|login_logs 登录日志|operation_logs 操作日志|users 成员列表|users_create 建成员|users_update 改成员|roles 角色列表|role_create/role_update|role_permissions 改角色权限|user_permissions 查某人权限|obs_configs 对象存储配置。',
   yunxiao:
-    '阿里云效集成（需先在网页里绑定 PAT）。action=config|repos|pipeline_groups|pipelines。未绑定时返回空或错误。'
+    '阿里云效集成（需先在网页里绑定 PAT）。action=config|configs|config_create|config_update|repos|pipeline_groups|pipelines。未绑定时返回空或错误。'
 }
 
 function buildTool(name: string) {

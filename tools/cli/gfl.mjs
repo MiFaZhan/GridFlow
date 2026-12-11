@@ -26,7 +26,7 @@ const TOKEN_FILE = path.join(HOME, '.gridflow', 'mcp-token.txt')
 const CFG_FILE = path.join(HOME, '.gridflow', 'config.json')
 const FALLBACK_BASES = ['http://127.0.0.1:3001', 'http://100.96.247.26:8096']
 
-const DOMAINS = ['projects', 'sprints', 'work_items', 'assets', 'system', 'yunxiao']
+const DOMAINS = ['projects', 'sprints', 'work_items', 'assets', 'feedback', 'system', 'yunxiao']
 
 const HELP = `gfl —— GridFlow 命令行
 
@@ -46,7 +46,7 @@ const HELP = `gfl —— GridFlow 命令行
       gfl system meta
 
 参数：
-  --json        输出原始 JSON
+  --json        输出原始 JSON（分页参数 pageSize 有效范围 10~200）
   --json-body   写操作直接传 JSON 字符串或 @文件路径（用于批量建单、改配置等嵌套结构）
   --base <url>  临时指定服务地址
   -h, --help    帮助
@@ -196,10 +196,50 @@ function fmtDate(iso) {
   return String(iso).replace('T', ' ').slice(0, 16)
 }
 
+function looksLikeWorkItem(items) {
+  return items.some((it) => it && it.code && it.description !== undefined)
+}
+
+function printGeneric(items) {
+  const sample = items[0] || {}
+  const has = (...keys) => keys.every((k) => k in sample)
+  let columns
+  if (has('name')) {
+    columns = ['name', 'status', 'startDate', 'endDate', 'leadTime']
+      .filter((k) => k in sample)
+  } else if (has('hostIp') || has('port')) {
+    columns = ['name', 'hostIp', 'port', 'env', 'systemModule'].filter((k) => k in sample)
+  } else if (has('domainName')) {
+    columns = ['domainName', 'syncStatus', 'expireAt', 'projectId'].filter((k) => k in sample)
+  } else {
+    columns = Object.keys(sample).filter((k) => typeof sample[k] !== 'object').slice(0, 6)
+  }
+
+  const rows = items.map((it) => columns.map((k) => {
+    const v = it[k]
+    if (v === null || v === undefined || v === '') return '-'
+    const str = String(v)
+    // 只对 ISO 时间做美化，别把 ACTIVE 里的 T 也换掉
+    const pretty = /^\d{4}-\d{2}-\d{2}T/.test(str) ? str.replace('T', ' ').slice(0, 16) : str
+    return pretty.slice(0, 24)
+  }))
+
+  const widths = columns.map((c, i) =>
+    Math.max(displayWidth(c), ...rows.map((r) => displayWidth(r[i])))
+  )
+  const line = (cells) => cells.map((c, i) => pad(String(c), widths[i])).join('  ')
+  console.log(line(columns))
+  console.log(widths.map((w) => '-'.repeat(w)).join('  '))
+  for (const r of rows) console.log(line(r))
+}
+
 function printList(items, meta = { status: new Map(), type: new Map() }) {
   if (!Array.isArray(items) || items.length === 0) {
     console.log('（没有匹配的记录）')
     return
+  }
+  if (!looksLikeWorkItem(items)) {
+    return printGeneric(items)
   }
   const rows = items.map((it) => ({
     编号: it.code || it.id,
