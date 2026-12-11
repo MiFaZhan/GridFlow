@@ -63,7 +63,7 @@ Content-Type: application/json
 }
 ```
 
-## 3. CLI（`gridflow`，可简写 `gf`）
+## 3. CLI（`gridflow`）
 
 ```bash
 gridflow help                                # 帮助
@@ -80,9 +80,8 @@ gridflow system meta --json
 - 安装：
   ```bash
   install -m 755 tools/cli/gridflow.mjs ~/.local/bin/gridflow
-  ln -sf ~/.local/bin/gridflow ~/.local/bin/gf   # 可选短别名
   ```
-- 命名说明：命令名取 `gridflow`（明确无歧义）。`gf` 是 **GoFrame 官方 CLI 的名字**，装了 GoFrame 会撞名，因此只作为可选软链，且 `~/.local/bin` 在 PATH 中靠前会遮住它——团队机器上装 GoFrame 前先删掉这个软链。
+- 命名说明：只保留 `gridflow` 一个名字，**不设短别名**。`gf` 是 GoFrame 官方 CLI 的命令名，团队里写 GoFrame 的机器必然撞名；短名（`gfl`/`grid`）同样有被占用的风险，宁可多打几个字符。
 - 令牌：默认读 `~/.gridflow/mcp-token.txt`，可用 `GF_TOKEN` 覆盖
 - 地址：默认 `http://127.0.0.1:3001`，失败自动回落 `http://100.96.247.26:8096`，`GF_BASE` 可覆盖
 - 输出：默认中文表格（状态/类型显示中文标签），`--json` 输出原始 JSON 便于管道
@@ -97,8 +96,8 @@ gridflow system meta --json
 已实测链路：
 1. 建 `review-agent`（kind=AGENT）→ 密码登录 403
 2. 给它建令牌 → 管理员把一条任务派给它
-3. `GF_TOKEN=<agent令牌> gf mine` → 只看到派给它的那条
-4. `GF_TOKEN=<agent令牌> gf status <id> 待上线` → 成功，操作日志记录操作人
+3. `GF_TOKEN=<某人令牌> gridflow mine` → 只看到派给他的那条
+4. `GF_TOKEN=<某人令牌> gridflow status <id> 待上线` → 成功，操作日志记录操作人
 
 ## 5. 已验证 / 未实现
 

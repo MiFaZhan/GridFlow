@@ -336,7 +336,7 @@ async function main() {
     return
   }
 
-  // 通用：gf <domain> <action> [--k v]
+  // 通用：gridflow <domain> <action> [--k v]
   if (!DOMAINS.includes(first)) {
     console.error(`未知 domain：${first}\n可用：${DOMAINS.join(', ')}`)
     process.exit(2)
