@@ -870,17 +870,28 @@ onMounted(async () => {
         </el-form-item>
 
         <el-form-item label="账号属性">
-          <el-switch
-            v-model="userForm.kind"
-            active-value="AGENT"
-            inactive-value="HUMAN"
-            active-text="Agent（仅 API Token，不能密码登录）"
-            inactive-text="人类账号（可密码登录）"
-            inline-prompt
-            style="--el-switch-on-color: #d97706"
-          />
-          <div v-if="userForm.kind === 'AGENT'" class="text-[11px] text-amber-600 mt-1">
-            Agent 不能用密码登录；请到「API 令牌」页为它生成令牌，并把它设为任务负责人。
+          <div class="kind-picker">
+            <button
+              type="button"
+              class="kind-option"
+              :class="{ 'is-active': userForm.kind === 'HUMAN' }"
+              @click="userForm.kind = 'HUMAN'"
+            >
+              <span class="kind-title">人类账号</span>
+              <span class="kind-desc">可用密码登录，参与排期与负载</span>
+            </button>
+            <button
+              type="button"
+              class="kind-option"
+              :class="{ 'is-active': userForm.kind === 'AGENT' }"
+              @click="userForm.kind = 'AGENT'"
+            >
+              <span class="kind-title">Agent</span>
+              <span class="kind-desc">仅凭 API Token 访问，不能密码登录</span>
+            </button>
+          </div>
+          <div v-if="userForm.kind === 'AGENT'" class="kind-hint">
+            请在「API 令牌」页为它生成令牌；把它设为任务负责人后，Agent 即可查询并回填自己的任务。
           </div>
         </el-form-item>
 
@@ -1366,5 +1377,53 @@ onMounted(async () => {
 .cred-val {
   color: var(--text-primary);
   font-weight: 600;
+}
+
+.kind-picker {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.kind-option {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 9px 12px;
+  text-align: left;
+  border: 1px solid var(--border-subtle, #e2e8f0);
+  border-radius: 8px;
+  background: #fff;
+  cursor: pointer;
+  transition: border-color 0.15s ease, background 0.15s ease, box-shadow 0.15s ease;
+}
+
+.kind-option:hover {
+  border-color: #c7d2fe;
+}
+
+.kind-option.is-active {
+  border-color: #2563eb;
+  background: #eff6ff;
+  box-shadow: 0 0 0 3px rgb(37 99 235 / 8%);
+}
+
+.kind-title {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-primary, #0f172a);
+}
+
+.kind-desc {
+  font-size: 11px;
+  line-height: 1.45;
+  color: var(--text-secondary, #64748b);
+}
+
+.kind-hint {
+  margin-top: 6px;
+  font-size: 11px;
+  line-height: 1.5;
+  color: #b45309;
 }
 </style>
