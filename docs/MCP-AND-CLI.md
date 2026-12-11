@@ -63,25 +63,25 @@ Content-Type: application/json
 }
 ```
 
-## 3. CLI（`gridflow`）
+## 3. CLI（`gfl`）
 
 ```bash
-gridflow help                                # 帮助
-gridflow mine                                # 我当前迭代未完成的任务（最常用）
-gridflow status 12 待上线                     # 回填状态（支持中文状态名）
-gridflow add --desc "登录加验证码" --project 1 --sprint 1 --type REQ --priority P1
-gridflow logs 12                             # 变更轨迹
-gridflow work_items list --onlyMine true --pageSize 20
-gridflow sprints list
-gridflow assets servers
-gridflow system meta --json
+gfl help                                # 帮助
+gfl mine                                # 我当前迭代未完成的任务（最常用）
+gfl status 12 待上线                     # 回填状态（支持中文状态名）
+gfl add --desc "登录加验证码" --project 1 --sprint 1 --type REQ --priority P1
+gfl logs 12                             # 变更轨迹
+gfl work_items list --onlyMine true --pageSize 20
+gfl sprints list
+gfl assets servers
+gfl system meta --json
 ```
 
 - 安装：
   ```bash
-  install -m 755 tools/cli/gridflow.mjs ~/.local/bin/gridflow
+  install -m 755 tools/cli/gfl.mjs ~/.local/bin/gfl
   ```
-- 命名说明：只保留 `gridflow` 一个名字，**不设短别名**。`gf` 是 GoFrame 官方 CLI 的命令名，团队里写 GoFrame 的机器必然撞名；短名（`gfl`/`grid`）同样有被占用的风险，宁可多打几个字符。
+- 命名说明：只保留 `gfl` 一个名字，**不设短别名**。`gf` 是 GoFrame 官方 CLI 的命令名，团队里写 GoFrame 的机器必然撞名；短名（`gfl`/`grid`）同样有被占用的风险，宁可多打几个字符。
 - 令牌：默认读 `~/.gridflow/mcp-token.txt`，可用 `GF_TOKEN` 覆盖
 - 地址：默认 `http://127.0.0.1:3001`，失败自动回落 `http://100.96.247.26:8096`，`GF_BASE` 可覆盖
 - 输出：默认中文表格（状态/类型显示中文标签），`--json` 输出原始 JSON 便于管道
@@ -96,8 +96,8 @@ gridflow system meta --json
 已实测链路：
 1. 建 `review-agent`（kind=AGENT）→ 密码登录 403
 2. 给它建令牌 → 管理员把一条任务派给它
-3. `GF_TOKEN=<某人令牌> gridflow mine` → 只看到派给他的那条
-4. `GF_TOKEN=<某人令牌> gridflow status <id> 待上线` → 成功，操作日志记录操作人
+3. `GF_TOKEN=<某人令牌> gfl mine` → 只看到派给他的那条
+4. `GF_TOKEN=<某人令牌> gfl status <id> 待上线` → 成功，操作日志记录操作人
 
 ## 5. 已验证 / 未实现
 
