@@ -22,6 +22,7 @@ import type {
 } from '@proj-manager/shared'
 import { storageApi } from '@/api'
 import { copyText } from '@/utils/clipboard'
+import AppDrawer from '@/components/common/AppDrawer.vue'
 
 const HUAWEI_OBS_ENDPOINTS = [
   { label: '华北-北京四 (cn-north-4)', value: 'obs.cn-north-4.myhuaweicloud.com' },
@@ -297,7 +298,7 @@ async function handleSetPrimary(row: StorageObsConfigItemDTO) {
     await ElMessageBox.confirm(
       `确定将「${row.name}」（Bucket：${row.bucket}）设为当前主配置吗？${
         row.enabled ? '' : '（该配置当前为停用状态，设为主配置将自动启用）'
-      }切换后新上传的截图将写入该存储桶，历史私有桶图片仍可正常展示。`,
+      }切换后新上传的截图与文档附件将写入该存储桶，历史文件仍可按原配置正常访问。`,
       '切换对象存储主配置',
       {
         type: 'info',
@@ -321,10 +322,10 @@ async function handleSetPrimary(row: StorageObsConfigItemDTO) {
 
 async function handleDelete(row: StorageObsConfigItemDTO) {
   const warnSuffix = row.isPrimary
-    ? '这是最后一套存储配置，删除后全站截图上传功能将暂停。'
+    ? '这是最后一套存储配置，删除后全站截图与文档附件上传功能将暂停。'
     : row.accessMode === 'proxy'
-      ? '若历史需求中有使用该私有桶代理上传的图片，删除后这些历史图片将无法再通过代理读取。'
-      : '删除后不会清理 OBS 桶中已上传的历史图片对象。'
+      ? '若历史需求中有使用该存储桶上传的私有图片或文档附件，删除后将无法再通过代理读取。'
+      : '删除后不会清理 OBS 桶中已上传的历史文件对象。'
 
   try {
     await ElMessageBox.confirm(`确定删除对象存储配置「${row.name}」吗？${warnSuffix}`, '删除存储配置', {
@@ -395,7 +396,7 @@ onMounted(() => {
             </span>
           </div>
           <p class="page-sub">
-            支持保存多套华为云 OBS 对象存储配置并指定唯一主配置，新上传截图写入主配置，历史私有桶图片按来源自动路由；AK/SK 经 AES-256-GCM 加密存库
+            支持保存多套华为云 OBS 对象存储配置并指定唯一主配置，新上传截图与文档附件写入主配置，历史文件按来源自动路由；AK/SK 经 AES-256-GCM 加密存库
           </p>
         </div>
 
@@ -678,7 +679,7 @@ onMounted(() => {
             </template>
           </el-table-column>
 
-          <el-table-column label="操作" width="268" align="right" fixed="right">
+          <el-table-column label="操作" width="268" fixed="right">
             <template #default="{ row }">
               <div class="action-group">
                 <el-tooltip
@@ -743,16 +744,14 @@ onMounted(() => {
       </div>
     </div>
 
-    <!-- Add / Edit OBS Config Dialog -->
-    <el-dialog
+    <!-- Add / Edit OBS Config Drawer -->
+    <AppDrawer
       v-model="dialogVisible"
       :title="editingItem ? `编辑对象存储配置 · ${editingItem.name}` : '新增对象存储配置'"
-      width="min(700px, 94vw)"
-      top="6vh"
-      class="obs-config-dialog"
-      :close-on-click-modal="false"
+      size="md"
+      mode="form"
     >
-      <el-form label-position="top">
+      <el-form label-position="top" class="obs-config-form">
         <!-- Basic identity -->
         <div class="grid grid-cols-1 sm:grid-cols-12 gap-x-4">
           <el-form-item label="配置名称" required class="sm:col-span-6">
@@ -985,7 +984,7 @@ onMounted(() => {
           </div>
         </div>
       </template>
-    </el-dialog>
+    </AppDrawer>
   </div>
 </template>
 
@@ -1224,8 +1223,13 @@ onMounted(() => {
 .action-group {
   display: inline-flex;
   align-items: center;
-  justify-content: flex-end;
+  justify-content: flex-start;
   gap: 10px;
+}
+
+.action-group :deep(.el-button.is-link) {
+  padding-inline: 0;
+  border-inline-width: 0;
 }
 
 .action-group :deep(.el-button + .el-button) {
@@ -1382,6 +1386,7 @@ onMounted(() => {
 }
 
 .dialog-foot {
+  width: 100%;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -1389,7 +1394,7 @@ onMounted(() => {
   flex-wrap: wrap;
 }
 
-:deep(.obs-config-dialog .el-form-item) {
+.obs-config-form :deep(.el-form-item) {
   margin-bottom: 12px;
 }
 </style>

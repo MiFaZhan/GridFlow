@@ -47,7 +47,7 @@ declare module 'fastify' {
   }
 }
 
-export async function registerAuthPlugin(app: FastifyInstance) {
+export async function registerAuthPlugin(app: FastifyInstance, resolveAuth = resolveUserAuth) {
   const jwtPlugin = (await import('@fastify/jwt')).default
   await app.register(jwtPlugin, {
     secret: env.JWT_SECRET,
@@ -83,23 +83,23 @@ export async function registerAuthPlugin(app: FastifyInstance) {
     // 2) 常规 JWT 会话
     try {
       await request.jwtVerify()
-      const authUser = await resolveUserAuth(request.user.id)
-      if (!authUser || !authUser.isActive) {
-        return reply.code(401).send({ message: '账号已停用或不存在，请重新登录' })
-      }
-      request.user = {
-        id: authUser.id,
-        username: authUser.username,
-        realName: authUser.realName,
-        role: authUser.role,
-        isSuperAdmin: authUser.isSuperAdmin,
-        roles: authUser.roles,
-        permissions: authUser.permissions
-      }
-      recordSessionResumeIfNeeded(request, { id: authUser.id, username: authUser.username })
     } catch {
       return reply.code(401).send({ message: '登录状态已失效，请重新登录' })
     }
+    const authUser = await resolveAuth(request.user.id)
+    if (!authUser || !authUser.isActive) {
+      return reply.code(401).send({ message: '账号已停用或不存在，请重新登录' })
+    }
+    request.user = {
+      id: authUser.id,
+      username: authUser.username,
+      realName: authUser.realName,
+      role: authUser.role,
+      isSuperAdmin: authUser.isSuperAdmin,
+      roles: authUser.roles,
+      permissions: authUser.permissions
+    }
+    recordSessionResumeIfNeeded(request, { id: authUser.id, username: authUser.username })
   })
 
   app.decorate('requireAdmin', async (request: FastifyRequest, reply: FastifyReply) => {

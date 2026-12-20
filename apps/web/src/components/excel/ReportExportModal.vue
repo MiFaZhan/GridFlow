@@ -4,6 +4,7 @@ import { ElMessage } from 'element-plus'
 import { CopyDocument, Download } from '@element-plus/icons-vue'
 import { excelApi } from '@/api'
 import { copyText } from '@/utils/clipboard'
+import AppDrawer from '@/components/common/AppDrawer.vue'
 
 const props = defineProps<{
   modelValue: boolean
@@ -80,10 +81,10 @@ async function handleDownloadExcel() {
 </script>
 
 <template>
-  <el-dialog
+  <AppDrawer
     :model-value="modelValue"
     :title="`导出与汇报摘要 · ${sprintLabel || '当前视图'}`"
-    width="min(760px, 94vw)"
+    size="lg"
     @update:model-value="emit('update:modelValue', $event)"
   >
     <el-tabs v-model="activeTab">
@@ -117,7 +118,7 @@ async function handleDownloadExcel() {
             <el-input
               v-model="markdown"
               type="textarea"
-              :rows="14"
+              :rows="20"
               class="font-mono-code text-xs"
             />
           </div>
@@ -144,5 +145,5 @@ async function handleDownloadExcel() {
         </div>
       </el-tab-pane>
     </el-tabs>
-  </el-dialog>
+  </AppDrawer>
 </template>

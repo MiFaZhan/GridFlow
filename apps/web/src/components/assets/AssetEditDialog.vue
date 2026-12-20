@@ -9,6 +9,7 @@ import { useWorkspaceStore } from '@/stores/workspace'
 import { useAssetsStore } from '@/stores/assets'
 import { useAuthStore } from '@/stores/auth'
 import { fields, type Field } from './fields'
+import AppDrawer from '@/components/common/AppDrawer.vue'
 
 const props = defineProps<{
   kind: AssetKind
@@ -48,7 +49,7 @@ const sections = computed<FieldSection[]>(() => {
   const byKey = new Map(list.map((f) => [f.key, f]))
   const pick = (keys: string[]) => keys.map((k) => byKey.get(k)).filter((f): f is Field => Boolean(f))
   return [
-    { title: '基础信息', items: pick(['name', 'provider', 'ip', 'env', 'status', 'expireAt', 'purpose']) },
+    { title: '基础信息', items: pick(['name', 'provider', 'ip', 'internalIp', 'env', 'status', 'expireAt', 'purpose']) },
     { title: 'SSH 登录凭据', items: pick(['sshAccount', 'sshPort', 'sshPassword']) },
     { title: '运维面板配置', items: pick(['panelType', 'panelUrl', 'panelAccount', 'panelPassword']) },
     {
@@ -113,14 +114,11 @@ async function save() {
 </script>
 
 <template>
-  <el-dialog
+  <AppDrawer
     :model-value="true"
     :title="`${id ? '编辑' : '新增'}${assetTitles[kind]}`"
-    width="min(740px, 94vw)"
-    :close-on-click-modal="false"
-    align-center
-    append-to-body
-    destroy-on-close
+    size="md"
+    mode="form"
     @closed="emit('close')"
   >
     <el-form label-position="top" class="edit-form-wrap" @submit.prevent="save">
@@ -250,14 +248,11 @@ async function save() {
         </el-button>
       </div>
     </template>
-  </el-dialog>
+  </AppDrawer>
 </template>
 
 <style scoped>
 .edit-form-wrap {
-  max-height: 66vh;
-  overflow-y: auto;
-  padding-right: 4px;
   display: flex;
   flex-direction: column;
   gap: 14px;

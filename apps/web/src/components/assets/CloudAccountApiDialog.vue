@@ -7,6 +7,7 @@ import type { AliyunApiTestResultDTO, AssetCloudAccountDTO } from '@proj-manager
 import { assetApi } from '@/api'
 import { useAssetsStore } from '@/stores/assets'
 import { copyText } from '@/utils/clipboard'
+import AppDrawer from '@/components/common/AppDrawer.vue'
 
 const props = defineProps<{
   account: AssetCloudAccountDTO
@@ -108,13 +109,10 @@ async function handleSave() {
 </script>
 
 <template>
-  <el-dialog
+  <AppDrawer
     :model-value="true"
-    width="min(680px, 95vw)"
-    :close-on-click-modal="false"
-    align-center
-    append-to-body
-    destroy-on-close
+    size="md"
+    mode="form"
     @closed="emit('close')"
   >
     <template #header>
@@ -241,7 +239,7 @@ async function handleSave() {
         <el-button type="primary" :loading="saving" @click="handleSave">保存配置</el-button>
       </div>
     </template>
-  </el-dialog>
+  </AppDrawer>
 </template>
 
 <style scoped>

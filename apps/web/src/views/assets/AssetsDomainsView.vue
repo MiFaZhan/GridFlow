@@ -29,6 +29,7 @@ import CopyValue from '@/components/assets/CopyValue.vue'
 import DomainDnsDrawer from '@/components/assets/DomainDnsDrawer.vue'
 import DomainEditDialog from '@/components/assets/DomainEditDialog.vue'
 import ExpiryBadge from '@/components/assets/ExpiryBadge.vue'
+import AppDialog from '@/components/common/AppDialog.vue'
 import { DOMAIN_SOURCE_META, getSubjectPalette } from '@/components/assets/ui'
 
 const route = useRoute()
@@ -75,6 +76,25 @@ function initSubjectFromQuery(): 'ALL' | 'MANUAL' | number {
 }
 
 const { projectColor } = useProjectColor()
+
+function orderedDomainProjects(row: AssetDomainDTO) {
+  const list = row.projects?.length ? row.projects : row.project ? [row.project] : []
+  const selectedId = Number(filters.projectId)
+  if (!selectedId || list.length <= 1) return list
+  const matched = list.filter((p) => p.id === selectedId)
+  if (matched.length === 0) return list
+  return [...matched, ...list.filter((p) => p.id !== selectedId)]
+}
+
+function visibleDomainProjects(row: AssetDomainDTO) {
+  const list = orderedDomainProjects(row)
+  return list.length > 4 ? list.slice(0, 3) : list
+}
+
+function hiddenDomainProjects(row: AssetDomainDTO) {
+  const list = orderedDomainProjects(row)
+  return list.length > 4 ? list.slice(3) : []
+}
 
 const apiEnabledAccounts = computed(() => accounts.value.filter((a) => a.apiEnabled))
 const totalDomainCount = computed(
@@ -329,7 +349,7 @@ onBeforeUnmount(() => {
           size="small"
           clearable
           :prefix-icon="Search"
-          placeholder="搜索域名、所属主体、备注..."
+          placeholder="搜索域名、所属主体、项目、备注..."
           style="width: 248px"
         />
 
@@ -388,13 +408,13 @@ onBeforeUnmount(() => {
         <div v-else class="ledger-scroll" :class="{ 'is-dimmed': loading }">
           <table
             class="pm-grid-table pm-table-sticky-left pm-table-sticky-right"
-            :style="{ minWidth: auth.can('asset:domain:manage') ? '1096px' : '1020px' }"
+            :style="{ minWidth: auth.can('asset:domain:manage') ? '1168px' : '1092px' }"
           >
             <colgroup>
               <col style="width: 236px" />
               <col class="subject-account-column" />
               <col style="width: 132px" />
-              <col style="width: 128px" />
+              <col style="width: 200px" />
               <col style="width: 84px" />
               <col style="width: 144px" />
               <col
@@ -411,7 +431,7 @@ onBeforeUnmount(() => {
                 <th>关联项目</th>
                 <th style="text-align: center">解析记录</th>
                 <th>到期时间</th>
-                <th class="domain-actions-cell">操作</th>
+                <th>操作</th>
               </tr>
             </thead>
 
@@ -574,12 +594,29 @@ onBeforeUnmount(() => {
                   </div>
                 </td>
 
-                <!-- Project -->
+                <!-- Projects -->
                 <td class="pm-grid-cell">
-                  <span v-if="row.project" class="asset-project-chip">
-                    <span class="asset-project-dot" :style="{ background: projectColor(row.project.id) }" />
-                    <span class="text-xs font-medium text-slate-700">{{ row.project.name }}</span>
-                  </span>
+                  <div v-if="orderedDomainProjects(row).length > 0" class="domain-project-list">
+                    <span
+                      v-for="proj in visibleDomainProjects(row)"
+                      :key="proj.id"
+                      class="domain-project-chip"
+                      :class="{ 'is-matched': Number(filters.projectId) === proj.id }"
+                      :title="proj.name"
+                    >
+                      <span class="asset-project-dot" :style="{ background: projectColor(proj.id) }" />
+                      <span class="domain-project-name">{{ proj.name }}</span>
+                    </span>
+                    <el-tooltip
+                      v-if="hiddenDomainProjects(row).length > 0"
+                      placement="top"
+                      :content="orderedDomainProjects(row).map((p) => p.name).join('、')"
+                    >
+                      <span class="domain-project-more font-mono-code">
+                        +{{ hiddenDomainProjects(row).length }}
+                      </span>
+                    </el-tooltip>
+                  </div>
                   <span v-else class="asset-secondary-text">—</span>
                 </td>
 
@@ -602,7 +639,7 @@ onBeforeUnmount(() => {
                 </td>
 
                 <!-- Actions -->
-                <td class="pm-grid-cell domain-actions-cell">
+                <td class="pm-grid-cell">
                   <div class="asset-action-group domain-actions">
                     <el-button
                       link
@@ -614,7 +651,6 @@ onBeforeUnmount(() => {
                       解析管理
                     </el-button>
                     <el-button
-                      class="domain-ns-action"
                       link
                       type="primary"
                       size="small"
@@ -666,12 +702,11 @@ onBeforeUnmount(() => {
     />
 
     <!-- Multi-Account Sync Result Dialog -->
-    <el-dialog
+    <AppDialog
       :model-value="Boolean(syncSummary)"
       title="阿里云多主体域名同步结果"
-      width="min(680px, 94vw)"
-      align-center
-      append-to-body
+      size="sm"
+      mode="info"
       @closed="syncSummary = null"
     >
       <div v-if="syncSummary" class="sync-result-body">
@@ -705,7 +740,7 @@ onBeforeUnmount(() => {
       <template #footer>
         <el-button type="primary" @click="syncSummary = null">我知道了</el-button>
       </template>
-    </el-dialog>
+    </AppDialog>
   </div>
 </template>
 
@@ -864,21 +899,8 @@ onBeforeUnmount(() => {
   width: clamp(204px, 17cqw, 216px);
 }
 
-.domain-actions-cell {
-  text-align: right;
-}
-
 .domain-actions {
-  display: flex;
-  gap: 6px;
-}
-
-.domain-actions :deep(.el-button.is-link) {
-  padding-inline: 0;
-}
-
-.domain-ns-action {
-  min-inline-size: 62px;
+  gap: 8px;
 }
 
 .ledger-scroll.is-dimmed {
@@ -939,6 +961,54 @@ onBeforeUnmount(() => {
 
 .subject-account-pill {
   max-width: 100%;
+}
+
+.domain-project-list {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+}
+
+.domain-project-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  max-width: 100%;
+  padding: 1px 6px;
+  border-radius: 5px;
+  border: 1px solid var(--border-subtle);
+  background: oklch(0.985 0.004 250);
+  font-size: 11.5px;
+  font-weight: 500;
+  color: var(--text-primary);
+  line-height: 1.45;
+}
+
+.domain-project-chip.is-matched {
+  border-color: var(--brand-primary);
+  background: var(--brand-soft);
+  color: var(--brand-primary);
+}
+
+.domain-project-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.domain-project-more {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 6px;
+  border-radius: 5px;
+  border: 1px solid var(--border-default);
+  background: #ffffff;
+  color: var(--text-secondary);
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.45;
+  cursor: default;
 }
 
 .inline-tag {

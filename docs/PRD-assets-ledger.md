@@ -59,7 +59,7 @@
 
 1. **公式单元格**（`序号` 列为 `=IF(B3="","",ROW()-1)`）：直接忽略 `序号` 列；其他单元格若为 `{ formula, result }` 取 `result`。
 2. **超链接单元格（重要！）**：
-   - `服务器与面板` 的 `面板地址` 列（J 列）、`云账号` 的 `控制台地址` 列（C 列）和 `账号` 列（D 列，如 `mailto:liujichang@1217199208340657.onaliyun.com`）在 Excel 中为 Hyperlink 对象 `{ text, hyperlink }`！
+   - `服务器与面板` 的 `面板地址` 列（J 列）、`云账号` 的 `控制台地址` 列（C 列）和 `账号` 列（D 列，如 `mailto:ops@example-uid.onaliyun.com`）在 Excel 中为 Hyperlink 对象 `{ text, hyperlink }`！
    - **提取规则**：
      - 对 URL 字段（`面板地址`、`控制台地址`）：优先取 `obj.hyperlink || obj.text`（若 `hyperlink` 以 `http://` 或 `https://` 开头）。
      - 对非 URL 文本字段（尤其是云账号 `账号` 列）：优先取 `obj.text`；若 `obj.hyperlink` 以 `mailto:` 开头，**绝对不要保留 `mailto:` 前缀**！

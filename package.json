@@ -11,6 +11,11 @@
     "db:push": "pnpm --filter @proj-manager/server db:push",
     "db:migrate": "pnpm --filter @proj-manager/server db:migrate",
     "db:seed": "pnpm --filter @proj-manager/server db:seed",
+    "db:comments": "pnpm --filter @proj-manager/server db:comments",
+    "db:comments:generate": "pnpm --filter @proj-manager/server db:comments:generate",
+    "db:repair:feedback-backlog": "pnpm --filter @proj-manager/server db:repair:feedback-backlog",
+    "test": "pnpm --filter @proj-manager/server test",
+    "test:mysql": "pnpm --filter @proj-manager/server test:mysql",
     "typecheck": "pnpm --filter @proj-manager/shared typecheck && pnpm --filter @proj-manager/server typecheck && pnpm --filter @proj-manager/web typecheck",
     "deploy:prod": "node scripts/deploy-prod.mjs"
   },

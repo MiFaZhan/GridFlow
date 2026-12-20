@@ -11,6 +11,8 @@ import { prisma } from './prisma.js'
 
 const RBAC_PRESETS_SEEDED_KEY = 'rbac.presets_seeded'
 const RBAC_FEEDBACK_GRANULARITY_V1_KEY = 'rbac.migration.feedback_granularity_v1'
+const RBAC_HELP_CENTER_V1_KEY = 'rbac.migration.help_center_v1'
+const RBAC_APP_RELEASE_V1_KEY = 'rbac.migration.app_release_v1'
 const CACHE_TTL_MS = 30_000
 
 export interface ResolvedUserAuth {
@@ -189,6 +191,95 @@ export async function ensureRbacInitialized(): Promise<void> {
     })
   }
 
+  // 一次性幂等升级：为存量预置角色补齐帮助中心默认权限
+  const helpMigrated = await prisma.systemSetting.findUnique({
+    where: { key: RBAC_HELP_CENTER_V1_KEY }
+  })
+  if (!helpMigrated) {
+    const rolesWithPerms = await prisma.role.findMany({
+      where: { isSuperAdmin: false, code: { in: ['PM', 'MEMBER', 'VIEWER'] } },
+      select: {
+        id: true,
+        code: true,
+        permissions: { select: { permissionCode: true } }
+      }
+    })
+    const additions: Array<{ roleId: number; permissionCode: PermissionCode }> = []
+    for (const r of rolesWithPerms) {
+      const owned = new Set(r.permissions.map((p) => p.permissionCode))
+      const defaults: PermissionCode[] =
+        r.code === 'PM'
+          ? [
+              'help:doc:view',
+              'help:doc:manage',
+              'help:release:view',
+              'help:release:manage',
+              'help:site:view',
+              'help:site:manage'
+            ]
+          : r.code === 'MEMBER'
+            ? ['help:doc:view', 'help:doc:manage', 'help:release:view', 'help:release:manage', 'help:site:view']
+            : ['help:doc:view', 'help:release:view', 'help:site:view']
+      for (const code of defaults) {
+        if (!owned.has(code)) {
+          additions.push({ roleId: r.id, permissionCode: code })
+        }
+      }
+    }
+    if (additions.length > 0) {
+      await prisma.rolePermission.createMany({
+        data: additions,
+        skipDuplicates: true
+      })
+      console.log(`[RBAC] 帮助中心权限迁移完成，为存量预置角色补齐 ${additions.length} 条权限`)
+    }
+    await prisma.systemSetting.upsert({
+      where: { key: RBAC_HELP_CENTER_V1_KEY },
+      update: { value: '1' },
+      create: { key: RBAC_HELP_CENTER_V1_KEY, value: '1' }
+    })
+  }
+
+  // 一次性幂等升级：为存量预置角色补齐应用版本热更新默认权限
+  const appReleaseMigrated = await prisma.systemSetting.findUnique({
+    where: { key: RBAC_APP_RELEASE_V1_KEY }
+  })
+  if (!appReleaseMigrated) {
+    const rolesWithPerms = await prisma.role.findMany({
+      where: { isSuperAdmin: false, code: { in: ['PM', 'OPS', 'MEMBER'] } },
+      select: {
+        id: true,
+        code: true,
+        permissions: { select: { permissionCode: true } }
+      }
+    })
+    const additions: Array<{ roleId: number; permissionCode: PermissionCode }> = []
+    for (const r of rolesWithPerms) {
+      const owned = new Set(r.permissions.map((p) => p.permissionCode))
+      const defaults: PermissionCode[] =
+        r.code === 'PM' || r.code === 'OPS'
+          ? ['release:app:view', 'release:app:manage']
+          : ['release:app:view']
+      for (const code of defaults) {
+        if (!owned.has(code)) {
+          additions.push({ roleId: r.id, permissionCode: code })
+        }
+      }
+    }
+    if (additions.length > 0) {
+      await prisma.rolePermission.createMany({
+        data: additions,
+        skipDuplicates: true
+      })
+      console.log(`[RBAC] 应用热更新权限迁移完成，为存量预置角色补齐 ${additions.length} 条权限`)
+    }
+    await prisma.systemSetting.upsert({
+      where: { key: RBAC_APP_RELEASE_V1_KEY },
+      update: { value: '1' },
+      create: { key: RBAC_APP_RELEASE_V1_KEY, value: '1' }
+    })
+  }
+
   const superAdminRole =
     existingByCode.get('SUPER_ADMIN') ??
     (await prisma.role.findFirst({ where: { isSuperAdmin: true }, select: { id: true, code: true, isSuperAdmin: true } }))
@@ -237,7 +328,7 @@ export async function assignDefaultMemberRole(
   userId: number
 ): Promise<void> {
   const memberRoleId = await getDefaultMemberRoleId(db)
-  if (!memberRoleId) return
+  if (!memberRoleId) throw new Error('默认成员角色未初始化')
   await db.userRoleBinding.upsert({
     where: { userId_roleId: { userId, roleId: memberRoleId } },
     update: {},

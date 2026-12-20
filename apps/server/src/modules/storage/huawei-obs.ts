@@ -1,5 +1,6 @@
 import crypto from 'node:crypto'
 import type { HuaweiObsAcl, HuaweiObsTestResultDTO } from '@proj-manager/shared'
+import { HttpError } from '../../lib/errors.js'
 
 export interface HuaweiObsRuntimeConfig {
   endpoint: string
@@ -11,15 +12,10 @@ export interface HuaweiObsRuntimeConfig {
   acl: HuaweiObsAcl
 }
 
-export class HuaweiObsError extends Error {
-  statusCode: number
-  code: string
-
+export class HuaweiObsError extends HttpError {
   constructor(statusCode: number, message: string, code = 'HUAWEI_OBS_ERROR') {
-    super(message)
+    super(statusCode, code, message)
     this.name = 'HuaweiObsError'
-    this.statusCode = statusCode
-    this.code = code
   }
 }
 
@@ -222,12 +218,24 @@ export function buildObsPublicUrl(cfg: Pick<HuaweiObsRuntimeConfig, 'endpoint' |
   return `https://${bucket}.${endpoint}/${encodedKey}`
 }
 
+const INTERNAL_NOTES_KEY_RE = /(?:^|\/)internal-notes(?:\/|$)/i
+
 export async function putObsObject(
   cfg: HuaweiObsRuntimeConfig,
-  input: { key: string; body: Buffer; contentType: string }
+  input: {
+    key: string
+    body: Buffer
+    contentType: string
+    timeoutMs?: number
+    acl?: HuaweiObsAcl | 'private'
+  }
 ): Promise<void> {
   const obsHeaders: Record<string, string> = {}
-  if (cfg.acl === 'public-read') {
+  const isInternalKey = INTERNAL_NOTES_KEY_RE.test(input.key.trim())
+  const effectiveAcl = isInternalKey ? 'private' : (input.acl ?? cfg.acl)
+  if (effectiveAcl === 'private') {
+    obsHeaders['x-obs-acl'] = 'private'
+  } else if (effectiveAcl === 'public-read') {
     obsHeaders['x-obs-acl'] = 'public-read'
   }
   await obsFetch(cfg, {
@@ -236,17 +244,63 @@ export async function putObsObject(
     body: input.body,
     contentType: input.contentType,
     obsHeaders,
+    timeoutMs: input.timeoutMs,
     actionName: 'PUT_OBJECT'
   })
 }
 
+export function buildObsPresignedPutUrl(
+  cfg: HuaweiObsRuntimeConfig,
+  input: { key: string; contentType: string; expiresInSeconds?: number }
+): { uploadUrl: string; headers: Record<string, string> } {
+  const bucket = cfg.bucket.trim()
+  const endpoint = normalizeObsEndpoint(cfg.endpoint, bucket)
+  const accessKeyId = cfg.accessKeyId.trim()
+  const secretAccessKey = cfg.secretAccessKey.trim()
+  if (!bucket || !endpoint || !accessKeyId || !secretAccessKey) {
+    throw new HuaweiObsError(422, '华为云 OBS 配置不完整，请核对 Endpoint、Bucket 与 AK/SK', 'OBS_CONFIG_INCOMPLETE')
+  }
+
+  const encodedKey = encodeObsKey(input.key)
+  const expires = Math.floor(Date.now() / 1000) + Math.max(60, input.expiresInSeconds ?? 900)
+  const headers: Record<string, string> = {
+    'Content-Type': input.contentType
+  }
+  let canonicalObsHeaders = ''
+  if (cfg.acl === 'public-read') {
+    headers['x-obs-acl'] = 'public-read'
+    canonicalObsHeaders = 'x-obs-acl:public-read\n'
+  }
+
+  const canonicalResource = `/${bucket}/${encodedKey}`
+  const stringToSign = ['PUT', '', input.contentType, String(expires), `${canonicalObsHeaders}${canonicalResource}`].join(
+    '\n'
+  )
+  const signature = crypto
+    .createHmac('sha1', secretAccessKey)
+    .update(stringToSign, 'utf8')
+    .digest('base64')
+
+  const qs = new URLSearchParams({
+    AccessKeyId: accessKeyId,
+    Expires: String(expires),
+    Signature: signature
+  })
+  return {
+    uploadUrl: `https://${bucket}.${endpoint}/${encodedKey}?${qs.toString()}`,
+    headers
+  }
+}
+
 export async function getObsObject(
   cfg: HuaweiObsRuntimeConfig,
-  key: string
+  key: string,
+  options?: { timeoutMs?: number }
 ): Promise<{ buffer: Buffer; contentType: string; etag: string | null }> {
   const res = await obsFetch(cfg, {
     method: 'GET',
     key,
+    timeoutMs: options?.timeoutMs,
     actionName: 'GET_OBJECT'
   })
   const arr = await res.arrayBuffer()

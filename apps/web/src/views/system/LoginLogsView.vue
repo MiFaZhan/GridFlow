@@ -15,6 +15,7 @@ import {
 } from '@proj-manager/shared'
 import { systemLogApi } from '@/api'
 import { useWorkspaceStore } from '@/stores/workspace'
+import AppDrawer from '@/components/common/AppDrawer.vue'
 
 type TabKey = 'login' | 'operation'
 
@@ -602,7 +603,7 @@ const detailSummary = computed(() => {
       </el-tabs>
     </div>
 
-    <el-drawer v-model="detailVisible" title="操作详情" size="min(520px, 94vw)">
+    <AppDrawer v-model="detailVisible" title="操作详情" size="sm">
       <template v-if="detail">
         <dl class="detail-list">
           <dt>操作时间</dt>
@@ -638,7 +639,7 @@ const detailSummary = computed(() => {
         <pre v-if="detailSummary" class="summary-pre">{{ detailSummary }}</pre>
         <p v-else class="text-xs text-slate-400">本次请求没有参数</p>
       </template>
-    </el-drawer>
+    </AppDrawer>
   </div>
 </template>
 

@@ -59,6 +59,7 @@ cp .env.development.example apps/server/.env
 pnpm install --config.dangerouslyAllowAllBuilds=true
 pnpm db:generate
 pnpm db:push
+pnpm db:comments
 pnpm db:seed
 ```
 
@@ -84,6 +85,8 @@ docker compose exec proj-manager pnpm db:seed
 ```
 
 > 生产环境务必通过 `openssl rand -hex 32` 生成独立的 `JWT_SECRET`、`YUNXIAO_TOKEN_SECRET` 与 `ASSET_SECRET_KEY` 并妥善备份，切勿随意更换，否则已加密存储的凭据将无法解密。
+>
+> 后续版本更新（含新增数据表、字段、索引、外键或数据表/字段中文注释变更时，容器启动前会自动扫描 `information_schema` 并幂等补齐缺失 DDL 与表/字段注释，无需手动执行 `db:push` 或注释脚本；静态 SQL 注释脚本归档于 `apps/server/prisma/comments.sql`）。
 
 ## 安全说明
 

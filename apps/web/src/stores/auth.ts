@@ -11,28 +11,6 @@ import {
 } from '@proj-manager/shared'
 import { authApi } from '@/api'
 
-const LANDING_ROUTE_ORDER: Array<{ path: string; permission: PermissionCode }> = [
-  { path: '/sprints', permission: 'project:sprints:view' },
-  { path: '/customer-feedback', permission: 'feedback:view' },
-  { path: '/backlog', permission: 'project:backlog:view' },
-  { path: '/requirements', permission: 'project:requirements:view' },
-  { path: '/sprint-manage', permission: 'project:sprint_manage:view' },
-  { path: '/analytics', permission: 'project:analytics:view' },
-  { path: '/code-repos', permission: 'devops:repo:view' },
-  { path: '/deployments', permission: 'devops:deploy:view' },
-  { path: '/assets/servers', permission: 'asset:server:view' },
-  { path: '/assets/services', permission: 'asset:service:view' },
-  { path: '/assets/miniprograms', permission: 'asset:miniprogram:view' },
-  { path: '/assets/domains', permission: 'asset:domain:view' },
-  { path: '/assets/cloud-accounts', permission: 'asset:cloud_account:view' },
-  { path: '/system/projects', permission: 'system:project:manage' },
-  { path: '/system/users', permission: 'system:user:view' },
-  { path: '/system/roles', permission: 'system:role:manage' },
-  { path: '/system/yunxiao', permission: 'system:yunxiao:manage' },
-  { path: '/system/storage', permission: 'system:storage:manage' },
-  { path: '/system/login-logs', permission: 'system:log:view' }
-]
-
 export const useAuthStore = defineStore('auth', () => {
   const token = ref<string>(localStorage.getItem('pm_token') || '')
   const user = ref<UserDTO | null>(
@@ -72,14 +50,11 @@ export const useAuthStore = defineStore('auth', () => {
   }
 
   function getLandingPath(): string {
-    for (const item of LANDING_ROUTE_ORDER) {
-      if (can(item.permission)) return item.path
-    }
-    return '/system/profile'
+    return '/workbench'
   }
 
-  async function login(username: string, password: string) {
-    const res = await authApi.login({ username, password })
+  async function login(username: string, password: string, captchaToken?: string) {
+    const res = await authApi.login({ username, password, captchaToken })
     token.value = res.token
     user.value = res.user
     meLoaded.value = true
@@ -110,6 +85,7 @@ export const useAuthStore = defineStore('auth', () => {
   }
 
   function logout() {
+    void authApi.logout()
     token.value = ''
     user.value = null
     meLoaded.value = false

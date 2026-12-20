@@ -7,6 +7,12 @@ import {
   MIGRATION_TABLE_NAME,
   type DdlMigration
 } from './db-migrations.js'
+import {
+  SCHEMA_COMMENTS_MIGRATION_DESCRIPTION,
+  SCHEMA_COMMENTS_MIGRATION_ID,
+  syncDatabaseComments,
+  type CommentSyncSummary
+} from './db-comments.js'
 
 export interface DbBootstrapSummary {
   skipped: boolean
@@ -16,6 +22,8 @@ export interface DbBootstrapSummary {
   addedColumns: string[]
   addedIndexes: string[]
   addedForeignKeys: string[]
+  updatedTableComments: string[]
+  updatedColumnComments: string[]
   executedMigrations: string[]
   baselinedMigrations: string[]
   elapsedMs: number
@@ -178,6 +186,8 @@ export async function ensureDatabaseSchema(options?: {
       addedColumns: [],
       addedIndexes: [],
       addedForeignKeys: [],
+      updatedTableComments: [],
+      updatedColumnComments: [],
       executedMigrations: [],
       baselinedMigrations: [],
       elapsedMs: Date.now() - startedAt
@@ -204,9 +214,11 @@ export async function ensureDatabaseSchema(options?: {
     await conn.query(CREATE_MIGRATION_TABLE_SQL)
 
     const [recordedRows] = await conn.query<RowDataPacket[]>(
-      `SELECT id FROM ${escapeId(MIGRATION_TABLE_NAME)}`
+      `SELECT id, checksum FROM ${escapeId(MIGRATION_TABLE_NAME)}`
     )
-    const recordedMigrations = new Set(recordedRows.map((r) => String(r.id)))
+    const recordedMigrations = new Map(
+      recordedRows.map((r) => [String(r.id), String(r.checksum ?? '')])
+    )
 
     // 3. 扫描当前库中已存在的表、字段、索引与外键
     const { existingTables, existingColumns, existingColumnTypes, existingIndexes, existingForeignKeys } =
@@ -313,6 +325,14 @@ export async function ensureDatabaseSchema(options?: {
         }
       }
 
+      // 4.4.5 一次性幂等数据回填 SQL（仅在当前迁移尚未记录时执行）
+      if (migration.postMigrateSql?.length && !recordedMigrations.has(migration.id)) {
+        for (const sql of migration.postMigrateSql) {
+          await conn.query(sql)
+        }
+        migrationAppliedChanges = true
+      }
+
       // 4.5 更新迁移记录表
       const checksum = migrationChecksum(migration)
       if (migrationAppliedChanges) {
@@ -322,7 +342,7 @@ export async function ensureDatabaseSchema(options?: {
            ON DUPLICATE KEY UPDATE \`description\` = VALUES(\`description\`), \`checksum\` = VALUES(\`checksum\`), \`executed_at\` = NOW(3)`,
           [migration.id, migration.description, checksum]
         )
-        recordedMigrations.add(migration.id)
+        recordedMigrations.set(migration.id, checksum)
         executedMigrations.push(migration.id)
       } else if (!recordedMigrations.has(migration.id)) {
         await conn.query(
@@ -330,7 +350,7 @@ export async function ensureDatabaseSchema(options?: {
            VALUES (?, ?, ?, NOW(3))`,
           [migration.id, `${migration.description}（基线确认）`, checksum]
         )
-        recordedMigrations.add(migration.id)
+        recordedMigrations.set(migration.id, checksum)
         baselinedMigrations.push(migration.id)
       }
     }
@@ -354,6 +374,33 @@ export async function ensureDatabaseSchema(options?: {
       )
     }
 
+    // 6. 自动检查并幂等补齐数据表与字段中文注释（基于 information_schema 无损同步）
+    const commentSync = await syncDatabaseComments(conn, database)
+    const prevCommentChecksum = recordedMigrations.get(SCHEMA_COMMENTS_MIGRATION_ID)
+    if (commentSync.executedStatements > 0) {
+      await conn.query(
+        `INSERT INTO ${escapeId(MIGRATION_TABLE_NAME)} (\`id\`, \`description\`, \`checksum\`, \`executed_at\`)
+         VALUES (?, ?, ?, NOW(3))
+         ON DUPLICATE KEY UPDATE \`description\` = VALUES(\`description\`), \`checksum\` = VALUES(\`checksum\`), \`executed_at\` = NOW(3)`,
+        [SCHEMA_COMMENTS_MIGRATION_ID, SCHEMA_COMMENTS_MIGRATION_DESCRIPTION, commentSync.checksum]
+      )
+      recordedMigrations.set(SCHEMA_COMMENTS_MIGRATION_ID, commentSync.checksum)
+      executedMigrations.push(SCHEMA_COMMENTS_MIGRATION_ID)
+    } else if (prevCommentChecksum !== commentSync.checksum) {
+      await conn.query(
+        `INSERT INTO ${escapeId(MIGRATION_TABLE_NAME)} (\`id\`, \`description\`, \`checksum\`, \`executed_at\`)
+         VALUES (?, ?, ?, NOW(3))
+         ON DUPLICATE KEY UPDATE \`description\` = VALUES(\`description\`), \`checksum\` = VALUES(\`checksum\`), \`executed_at\` = NOW(3)`,
+        [
+          SCHEMA_COMMENTS_MIGRATION_ID,
+          `${SCHEMA_COMMENTS_MIGRATION_DESCRIPTION}（基线确认）`,
+          commentSync.checksum
+        ]
+      )
+      recordedMigrations.set(SCHEMA_COMMENTS_MIGRATION_ID, commentSync.checksum)
+      baselinedMigrations.push(SCHEMA_COMMENTS_MIGRATION_ID)
+    }
+
     const summary: DbBootstrapSummary = {
       skipped: false,
       database,
@@ -362,29 +409,105 @@ export async function ensureDatabaseSchema(options?: {
       addedColumns,
       addedIndexes,
       addedForeignKeys,
+      updatedTableComments: commentSync.updatedTables,
+      updatedColumnComments: commentSync.updatedColumns,
       executedMigrations,
       baselinedMigrations,
       elapsedMs: Date.now() - startedAt
     }
     lastBootstrapSummary = summary
 
-    if (createdTables.length > 0 || addedColumns.length > 0 || addedIndexes.length > 0 || addedForeignKeys.length > 0) {
-      console.log(
-        `[DB Bootstrap] 数据库表结构自动补齐完成（${summary.elapsedMs}ms）：新建表 ${createdTables.length} 张${
-          createdTables.length ? ` [${createdTables.join(', ')}]` : ''
-        }，补齐字段 ${addedColumns.length} 个，索引 ${addedIndexes.length} 个，外键 ${addedForeignKeys.length} 个`
-      )
+    const hasStructureChanges =
+      createdTables.length > 0 ||
+      addedColumns.length > 0 ||
+      addedIndexes.length > 0 ||
+      addedForeignKeys.length > 0
+    const hasCommentChanges =
+      commentSync.updatedTables.length > 0 || commentSync.updatedColumns.length > 0
+
+    if (hasStructureChanges || hasCommentChanges) {
+      const parts: string[] = []
+      if (createdTables.length > 0) {
+        parts.push(`新建表 ${createdTables.length} 张 [${createdTables.join(', ')}]`)
+      }
+      if (addedColumns.length > 0) parts.push(`补齐字段 ${addedColumns.length} 个`)
+      if (addedIndexes.length > 0) parts.push(`补齐索引 ${addedIndexes.length} 个`)
+      if (addedForeignKeys.length > 0) parts.push(`补齐外键 ${addedForeignKeys.length} 个`)
+      if (commentSync.updatedTables.length > 0) {
+        parts.push(`补齐表注释 ${commentSync.updatedTables.length} 张`)
+      }
+      if (commentSync.updatedColumns.length > 0) {
+        parts.push(`补齐字段注释 ${commentSync.updatedColumns.length} 个`)
+      }
+      console.log(`[DB Bootstrap] 数据库结构与注释自动补齐完成（${summary.elapsedMs}ms）：${parts.join('，')}`)
     } else if (baselinedMigrations.length > 0) {
       console.log(
-        `[DB Bootstrap] 数据库表结构校验通过（${allManagedTables.length}/${allManagedTables.length} 张表完整，已自动补录 ${baselinedMigrations.length} 条迁移基线，耗时 ${summary.elapsedMs}ms）`
+        `[DB Bootstrap] 数据库表结构与注释校验通过（${allManagedTables.length}/${allManagedTables.length} 张表完整，已自动补录 ${baselinedMigrations.length} 条迁移基线，耗时 ${summary.elapsedMs}ms）`
       )
     } else {
       console.log(
-        `[DB Bootstrap] 数据库表结构校验通过（${allManagedTables.length}/${allManagedTables.length} 张表完整，耗时 ${summary.elapsedMs}ms）`
+        `[DB Bootstrap] 数据库表结构与注释校验通过（${allManagedTables.length}/${allManagedTables.length} 张表完整，耗时 ${summary.elapsedMs}ms）`
       )
     }
 
     return summary
+  } finally {
+    if (lockAcquired) {
+      try {
+        await conn.query('SELECT RELEASE_LOCK(?)', [ADVISORY_LOCK_NAME])
+      } catch {
+        // ignore release error before disconnect
+      }
+    }
+    await conn.end()
+  }
+}
+
+/**
+ * 独立执行一次全库表/字段注释幂等同步（供 `pnpm db:comments` CLI 脚本调用）。
+ * 与服务端启动共用同一把 MySQL 分布式锁，并同步刷新 `_app_schema_migrations` 记录。
+ */
+export async function applyDatabaseComments(options?: {
+  databaseUrl?: string
+  dryRun?: boolean
+}): Promise<CommentSyncSummary & { database: string; elapsedMs: number }> {
+  const startedAt = Date.now()
+  const databaseUrl = options?.databaseUrl ?? env.DATABASE_URL
+  const dryRun = options?.dryRun ?? false
+
+  if (!databaseUrl) {
+    throw new Error('[DB Comments] 未配置 DATABASE_URL，无法同步数据库注释')
+  }
+
+  const { conn, database } = await connectWithRetry(databaseUrl)
+  let lockAcquired = false
+
+  try {
+    const [lockRows] = await conn.query<RowDataPacket[]>('SELECT GET_LOCK(?, 30) AS acquired', [
+      ADVISORY_LOCK_NAME
+    ])
+    lockAcquired = Number(lockRows[0]?.acquired) === 1
+    if (!lockAcquired) {
+      throw new Error('[DB Comments] 获取数据库迁移锁超时（30s），请检查是否有其他实例正在执行 DDL')
+    }
+
+    const result = await syncDatabaseComments(conn, database, { dryRun })
+
+    if (!dryRun && result.executedStatements > 0) {
+      await conn.query(CREATE_MIGRATION_TABLE_SQL)
+      await conn.query(
+        `INSERT INTO ${escapeId(MIGRATION_TABLE_NAME)} (\`id\`, \`description\`, \`checksum\`, \`executed_at\`)
+         VALUES (?, ?, ?, NOW(3))
+         ON DUPLICATE KEY UPDATE \`description\` = VALUES(\`description\`), \`checksum\` = VALUES(\`checksum\`), \`executed_at\` = NOW(3)`,
+        [SCHEMA_COMMENTS_MIGRATION_ID, SCHEMA_COMMENTS_MIGRATION_DESCRIPTION, result.checksum]
+      )
+    }
+
+    return {
+      ...result,
+      database,
+      elapsedMs: Date.now() - startedAt
+    }
   } finally {
     if (lockAcquired) {
       try {

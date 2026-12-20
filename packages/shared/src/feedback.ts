@@ -485,6 +485,7 @@ export interface FeedbackImportPreviewReleaseDTO {
 }
 
 export interface FeedbackImportPreviewResponse {
+  importId?: string
   fileName: string
   sourceType?: 'excel' | 'tencent_doc'
   docTitle?: string
@@ -517,6 +518,7 @@ export interface TencentDocsBatchAnalyzeDocDTO {
 }
 
 export interface TencentDocsBatchAnalyzeResponse {
+  importId?: string
   totalUrls: number
   successCount: number
   failedCount: number

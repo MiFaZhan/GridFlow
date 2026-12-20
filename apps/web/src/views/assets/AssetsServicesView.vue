@@ -96,7 +96,7 @@ function openRedisDrawer(host?: string | null) {
             <th>部署宿主机</th>
             <th>服务端口</th>
             <th>Redis 配置</th>
-            <th v-if="canEdit || canDelete" style="text-align: right">操作</th>
+            <th v-if="canEdit || canDelete">操作</th>
           </tr>
         </thead>
 
@@ -213,7 +213,7 @@ function openRedisDrawer(host?: string | null) {
             </td>
 
             <!-- Actions -->
-            <td v-if="canEdit || canDelete" class="pm-grid-cell" style="text-align: right">
+            <td v-if="canEdit || canDelete" class="pm-grid-cell">
               <div class="asset-action-group">
                 <el-button v-if="canEdit" link type="primary" size="small" @click="edit(row)">编辑</el-button>
                 <el-button v-if="canDelete" link type="danger" size="small" @click="remove(row)">

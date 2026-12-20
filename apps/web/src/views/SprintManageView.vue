@@ -27,6 +27,7 @@ import { useAuthStore } from '@/stores/auth'
 import { useWorkspaceStore } from '@/stores/workspace'
 import SprintModal from '@/components/sprint/SprintModal.vue'
 import CarryOverModal from '@/components/sprint/CarryOverModal.vue'
+import AppDialog from '@/components/common/AppDialog.vue'
 
 const router = useRouter()
 const auth = useAuthStore()
@@ -865,11 +866,11 @@ async function handleManualRefresh() {
     />
 
     <!-- Safe Delete Sprint Dialog (for sprints with work items) -->
-    <el-dialog
+    <AppDialog
       v-model="deleteDialogVisible"
       title="删除迭代确认"
-      width="500px"
-      :close-on-click-modal="false"
+      size="sm"
+      mode="confirm"
     >
       <div v-if="deletingSprint" class="space-y-4">
         <div class="delete-target-box">
@@ -957,7 +958,7 @@ async function handleManualRefresh() {
           {{ deleteAction === 'delete_items' ? '确认永久删除' : '删除迭代并退回需求' }}
         </el-button>
       </template>
-    </el-dialog>
+    </AppDialog>
   </div>
 </template>
 
@@ -1295,8 +1296,13 @@ async function handleManualRefresh() {
 .action-group {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 8px;
   flex-wrap: nowrap;
+}
+
+.action-group :deep(.el-button.is-link) {
+  padding-inline: 0;
+  border-inline-width: 0;
 }
 
 .action-group :deep(.el-button + .el-button) {

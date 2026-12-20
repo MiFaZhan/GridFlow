@@ -6,7 +6,7 @@ import {
   getStatusMeta,
   getTypeMeta,
   isClosedStatus,
-  parseEmbeddedImages,
+  parseRichContent,
   type WorkItemStatus
 } from '@proj-manager/shared'
 import type { WorkItemWithRelations } from '../../lib/formatters.js'
@@ -27,16 +27,29 @@ const STATUS_ARGB: Record<WorkItemStatus, string> = {
   RELEASED: 'FFDCFCE7'
 }
 
-function formatExcelRichCell(raw: string | null | undefined): string {
-  const { text, images } = parseEmbeddedImages(raw)
-  if (images.length === 0) return text
-  const links = images.map((img, i) => `[截图${i + 1}] ${img.url}`).join('\n')
-  return text ? `${text}\n${links}` : links
+function resolveExportUrl(url: string, publicOrigin?: string): string {
+  if (!url) return ''
+  if (/^https?:\/\//i.test(url) || !publicOrigin) return url
+  return `${publicOrigin.replace(/\/+$/, '')}${url.startsWith('/') ? url : `/${url}`}`
+}
+
+function formatExcelRichCell(raw: string | null | undefined, publicOrigin?: string): string {
+  const { text, images, attachments } = parseRichContent(raw)
+  const lines: string[] = []
+  if (text) lines.push(text)
+  images.forEach((img, i) => {
+    lines.push(`[截图${i + 1}] ${resolveExportUrl(img.url, publicOrigin)}`)
+  })
+  attachments.forEach((att) => {
+    lines.push(`[附件: ${att.name}] ${resolveExportUrl(att.url, publicOrigin)}`)
+  })
+  return lines.join('\n')
 }
 
 export async function buildExcelExportBuffer(
   items: WorkItemWithRelations[],
-  sheetTitle: string
+  sheetTitle: string,
+  publicOrigin?: string
 ): Promise<Buffer> {
   const wb = new ExcelJS.Workbook()
   wb.creator = 'ProjManager'
@@ -74,13 +87,13 @@ export async function buildExcelExportBuffer(
       module: item.moduleName || '',
       code: item.code,
       type: getTypeMeta(item.type).label,
-      description: formatExcelRichCell(item.description),
+      description: formatExcelRichCell(item.description, publicOrigin),
       priority: getPriorityMeta(item.priority).label,
       owner: item.owner?.realName || '',
       sprint: item.sprint?.name || '未排期',
       status: getStatusMeta(item.status).label,
       carryOver: item.carryOverCount > 0 ? `延${item.carryOverCount}` : '',
-      remark: formatExcelRichCell(item.remark)
+      remark: formatExcelRichCell(item.remark, publicOrigin)
     })
 
     row.alignment = { vertical: 'middle', wrapText: true }

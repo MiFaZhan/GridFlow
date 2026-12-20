@@ -7,7 +7,9 @@ import { computed, onBeforeUnmount, onMounted, reactive, ref, watch, type Ref } 
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { Hide, View, WarningFilled } from '@element-plus/icons-vue'
+import { authApi } from '@/api'
 import { useAuthStore } from '@/stores/auth'
+import SliderCaptchaModal from '@/components/auth/SliderCaptchaModal.vue'
 import gridflowLogo from '@/assets/gridflow-logo.svg'
 
 const LAST_USERNAME_KEY = 'pm_last_username'
@@ -27,6 +29,10 @@ const savedUsername = (() => {
 const loading = ref(false)
 const errorMsg = ref('')
 const rememberUsername = ref(Boolean(savedUsername))
+const captchaEnabled = ref(true)
+const captchaModalVisible = ref(false)
+let loginConfigLoaded = false
+let loginConfigPromise: Promise<void> | null = null
 const form = reactive({
   username: savedUsername,
   password: ''
@@ -178,24 +184,31 @@ watch(
   }
 )
 
-async function handleSubmit() {
-  errorMsg.value = ''
-  const username = form.username.trim()
-  if (!username) {
-    loginState.value = 'failed'
-    errorMsg.value = '请输入登录账号后再试'
-    return
-  }
-  if (!form.password) {
-    loginState.value = 'failed'
-    errorMsg.value = '请输入登录密码后再试'
-    return
-  }
+function loadLoginConfig(): Promise<void> {
+  if (loginConfigLoaded) return Promise.resolve()
+  if (loginConfigPromise) return loginConfigPromise
+  loginConfigPromise = authApi
+    .loginConfig()
+    .then((cfg) => {
+      captchaEnabled.value = cfg.captchaEnabled
+      loginConfigLoaded = true
+    })
+    .catch(() => {
+      // 配置拉取异常时保守按开启处理，由服务端最终权威拦截
+      captchaEnabled.value = true
+    })
+    .finally(() => {
+      loginConfigPromise = null
+    })
+  return loginConfigPromise
+}
 
+async function performLogin(captchaToken?: string) {
+  const username = form.username.trim()
   loading.value = true
   loginState.value = 'idle'
   try {
-    await auth.login(username, form.password)
+    await auth.login(username, form.password, captchaToken)
     try {
       if (rememberUsername.value) {
         localStorage.setItem(LAST_USERNAME_KEY, username)
@@ -215,12 +228,57 @@ async function handleSubmit() {
         : auth.getLandingPath()
     router.replace(redirect)
   } catch (err: unknown) {
-    const e = err as { response?: { data?: { message?: string } } }
+    const e = err as {
+      response?: { status?: number; data?: { message?: string; code?: string; requestId?: string } }
+    }
+    const status = e.response?.status
+    const code = e.response?.data?.code
+    const msg = e.response?.data?.message
+    const requestId = e.response?.data?.requestId
+    if (code === 'CAPTCHA_REQUIRED' || code === 'CAPTCHA_INVALID') {
+      captchaEnabled.value = true
+      captchaModalVisible.value = true
+    }
     loginState.value = 'failed'
-    errorMsg.value = e.response?.data?.message || '账号或密码不正确，请核对后重试'
+    if (!e.response) {
+      errorMsg.value = '网络连接异常，请稍后重试'
+    } else if (status && status >= 500 && requestId) {
+      errorMsg.value = `${msg || '服务暂时不可用，请稍后重试'}（追踪号：${requestId}）`
+    } else {
+      errorMsg.value = msg || '账号或密码不正确，请核对后重试'
+    }
   } finally {
     loading.value = false
   }
+}
+
+async function handleSubmit() {
+  if (loading.value || loginState.value === 'success') return
+  errorMsg.value = ''
+  const username = form.username.trim()
+  if (!username) {
+    loginState.value = 'failed'
+    errorMsg.value = '请输入登录账号后再试'
+    return
+  }
+  if (!form.password) {
+    loginState.value = 'failed'
+    errorMsg.value = '请输入登录密码后再试'
+    return
+  }
+
+  await loadLoginConfig()
+  if (captchaEnabled.value) {
+    captchaModalVisible.value = true
+    return
+  }
+
+  await performLogin()
+}
+
+async function handleCaptchaVerified(captchaToken: string) {
+  captchaModalVisible.value = false
+  await performLogin(captchaToken)
 }
 
 /* ---------- Lifecycle ---------- */
@@ -231,6 +289,7 @@ function handlePointerMove(event: PointerEvent) {
 }
 
 onMounted(() => {
+  void loadLoginConfig()
   reduceMotion.value = window.matchMedia('(prefers-reduced-motion: reduce)').matches
   pointer.x = window.innerWidth * 0.72
   pointer.y = window.innerHeight * 0.46
@@ -427,6 +486,11 @@ onBeforeUnmount(() => {
         </div>
       </div>
     </main>
+
+    <SliderCaptchaModal
+      v-model:visible="captchaModalVisible"
+      @verified="handleCaptchaVerified"
+    />
   </div>
 </template>
 

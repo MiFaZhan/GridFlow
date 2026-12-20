@@ -13,6 +13,7 @@ import {
 } from '@proj-manager/shared'
 import { assetApi } from '@/api'
 import { ENV_META, getSubjectPalette } from './ui'
+import AppDialog from '@/components/common/AppDialog.vue'
 
 const props = defineProps<{
   domain: AssetDomainDTO
@@ -187,14 +188,11 @@ async function handleSave() {
 </script>
 
 <template>
-  <el-dialog
+  <AppDialog
     :model-value="true"
     :title="isEdit ? '修改阿里云解析记录' : '新增阿里云解析记录'"
-    width="min(620px, 95vw)"
-    :close-on-click-modal="false"
-    align-center
-    append-to-body
-    destroy-on-close
+    size="sm"
+    mode="form"
     @closed="emit('close')"
   >
     <!-- Prominent Subject Guard Banner -->
@@ -328,7 +326,7 @@ async function handleSave() {
         </el-button>
       </div>
     </template>
-  </el-dialog>
+  </AppDialog>
 </template>
 
 <style scoped>

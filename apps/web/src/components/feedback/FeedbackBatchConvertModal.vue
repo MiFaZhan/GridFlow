@@ -3,6 +3,7 @@ import { computed, reactive, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 import { feedbackApi } from '@/api/feedback'
 import { useWorkspaceStore } from '@/stores/workspace'
+import AppDrawer from '@/components/common/AppDrawer.vue'
 
 const props = defineProps<{
   modelValue: boolean
@@ -68,11 +69,11 @@ async function submit() {
 </script>
 
 <template>
-  <el-dialog
+  <AppDrawer
     :model-value="modelValue"
     :title="`批量转入研发排期（已选 ${selectedIds.length} 条）`"
-    width="min(520px, 94vw)"
-    :close-on-click-modal="false"
+    size="sm"
+    mode="form"
     @update:model-value="emit('update:modelValue', $event)"
   >
     <p class="text-xs text-slate-500 mt-0 mb-4 leading-relaxed">
@@ -113,5 +114,5 @@ async function submit() {
         确认批量转入
       </el-button>
     </template>
-  </el-dialog>
+  </AppDrawer>
 </template>

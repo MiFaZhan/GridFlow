@@ -25,6 +25,7 @@ import { useAuthStore } from '@/stores/auth'
 import { useWorkspaceStore } from '@/stores/workspace'
 import { copyText } from '@/utils/clipboard'
 import YunxiaoBindDialog from '@/components/yunxiao/YunxiaoBindDialog.vue'
+import AppDrawer from '@/components/common/AppDrawer.vue'
 
 const router = useRouter()
 const auth = useAuthStore()
@@ -497,7 +498,7 @@ onMounted(() => {
             </template>
           </el-table-column>
 
-          <el-table-column label="操作" width="224" align="right" fixed="right">
+          <el-table-column label="操作" width="224" fixed="right">
             <template #default="{ row }">
               <div class="action-group">
                 <el-button
@@ -533,12 +534,12 @@ onMounted(() => {
       </div>
     </div>
 
-    <!-- Add / Edit Dialog -->
-    <el-dialog
+    <!-- Add / Edit Drawer -->
+    <AppDrawer
       v-model="dialogVisible"
       :title="editingId ? '编辑云效企业配置' : '新增云效企业配置'"
-      width="min(540px, 94vw)"
-      :close-on-click-modal="false"
+      size="sm"
+      mode="form"
     >
       <el-form label-position="top">
         <el-form-item label="配置名称" required>
@@ -626,13 +627,13 @@ onMounted(() => {
           {{ editingId ? '保存更改' : '创建配置' }}
         </el-button>
       </template>
-    </el-dialog>
+    </AppDrawer>
 
     <!-- Team Binding Coverage Drawer -->
-    <el-drawer
+    <AppDrawer
       v-model="bindingDrawerVisible"
       title="团队成员云效 PAT 绑定概览"
-      size="min(480px, 94vw)"
+      size="sm"
     >
       <div class="drawer-body">
         <div class="coverage-box">
@@ -726,7 +727,7 @@ onMounted(() => {
           </div>
         </div>
       </div>
-    </el-drawer>
+    </AppDrawer>
 
     <YunxiaoBindDialog
       v-model="bindDialogVisible"
@@ -975,8 +976,13 @@ onMounted(() => {
 .action-group {
   display: inline-flex;
   align-items: center;
-  justify-content: flex-end;
+  justify-content: flex-start;
   gap: 10px;
+}
+
+.action-group :deep(.el-button.is-link) {
+  padding-inline: 0;
+  border-inline-width: 0;
 }
 
 .action-group :deep(.el-button + .el-button) {

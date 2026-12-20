@@ -8,8 +8,13 @@ import {
   Collection,
   Connection,
   DataAnalysis,
+  DataBoard,
+  Document,
   Files,
   FolderOpened,
+  Guide,
+  HomeFilled,
+  Iphone,
   Key,
   Link,
   List,
@@ -23,9 +28,11 @@ import {
   Setting,
   Share,
   Tickets,
+  TopRight,
   User
 } from '@element-plus/icons-vue'
 import {
+  formatRichTextSummary,
   getSprintStatusMeta,
   getStatusMeta,
   WORK_ITEM_READ_PERMISSIONS,
@@ -75,6 +82,7 @@ interface CommandEntry {
 
 const navEntries = computed<CommandEntry[]>(() => {
   const allNavs: CommandEntry[] = [
+    { id: 'nav-workbench', group: '页面导航', label: '工作台', sub: '首页 · 管理全局与个人研发双视角概览', icon: HomeFilled, keywords: 'workbench home dashboard 工作台 首页 概览 看板 待办', action: () => void router.push('/workbench') },
     { id: 'nav-customer-feedback', group: '页面导航', label: '客户反馈', sub: '项目管理 · 各客户产线独立反馈跟踪与评估排期', icon: ChatDotRound, keywords: 'feedback 客户 反馈 评估 排期 分享 腾讯文档', permission: 'feedback:view', action: () => void router.push('/customer-feedback') },
     { id: 'nav-sprints', group: '页面导航', label: '双周迭代', sub: '项目管理 · 表格 / 看板 / 成员负载', icon: Calendar, keywords: 'sprints 迭代 看板 排期', permission: 'project:sprints:view', action: () => void router.push('/sprints') },
     { id: 'nav-backlog', group: '页面导航', label: '产品待办', sub: '项目管理 · 未排期需求池', icon: Collection, keywords: 'backlog 待办 需求池', permission: 'project:backlog:view', action: () => void router.push('/backlog') },
@@ -83,6 +91,7 @@ const navEntries = computed<CommandEntry[]>(() => {
     { id: 'nav-analytics', group: '页面导航', label: '迭代统计', sub: '项目管理 · 完成率与成员负载图表', icon: DataAnalysis, keywords: 'analytics 统计 图表 负载 趋势', permission: 'project:analytics:view', action: () => void router.push('/analytics') },
     { id: 'nav-code-repos', group: '页面导航', label: '代码管理', sub: '研发交付 · 云效 Codeup 仓库 / 分支 / MR', icon: FolderOpened, keywords: 'code repos git codeup 代码 仓库 分支 mr', permission: 'devops:repo:view', action: () => void router.push('/code-repos') },
     { id: 'nav-deployments', group: '页面导航', label: '服务部署', sub: '研发交付 · 云效 Flow 流水线与日志', icon: Promotion, keywords: 'deployments flow pipeline 部署 发版 流水线 日志', permission: 'devops:deploy:view', action: () => void router.push('/deployments') },
+    { id: 'nav-release-app-updates', group: '页面导航', label: '应用热更新', sub: '版本发布 · APP WGT 热更新 / 整包 / 应用市场 / 灰度与回滚', icon: Iphone, keywords: 'release app ota wgt apk ipa store 版本 发布 热更新 灰度 回滚', permission: 'release:app:view', action: () => void router.push('/release/app-updates') },
     { id: 'nav-servers', group: '页面导航', label: '服务器与面板', sub: '资源台账 · 主机 IP / SSH / 面板凭据', icon: Monitor, keywords: 'servers 主机 服务器 ssh 面板 1panel 宝塔', permission: 'asset:server:view', action: () => void router.push('/assets/servers') },
     { id: 'nav-services', group: '页面导航', label: '服务与端口', sub: '资源台账 · 端口分布与 Redis 槽位图', icon: Connection, keywords: 'services 端口 服务 redis 槽位', permission: 'asset:service:view', action: () => void router.push('/assets/services') },
     { id: 'nav-miniprograms', group: '页面导航', label: '微信小程序', sub: '资源台账 · AppID / 密钥 / 年审提醒', icon: Cellphone, keywords: 'miniprograms 小程序 微信 年审 appid', permission: 'asset:miniprogram:view', action: () => void router.push('/assets/miniprograms') },
@@ -96,6 +105,58 @@ const navEntries = computed<CommandEntry[]>(() => {
       keywords: 'cloud accounts 云账号 ram aliyun 阿里云 华为云',
       permission: 'asset:cloud_account:view',
       action: () => void router.push('/assets/cloud-accounts')
+    },
+    {
+      id: 'nav-help-docs',
+      group: '页面导航',
+      label: '文档中心',
+      sub: '帮助中心 · 多级栏目树与沉浸式 Markdown 文档管理',
+      icon: Document,
+      keywords: 'help docs 文档中心 帮助文档 栏目 手册 markdown',
+      permission: 'help:doc:view',
+      action: () => void router.push('/help/docs')
+    },
+    {
+      id: 'nav-help-releases',
+      group: '页面导航',
+      label: '发布日志',
+      sub: '帮助中心 · 产线通用版与客户专版版本更新日志',
+      icon: Tickets,
+      keywords: 'help releases changelog 发布日志 更新日志 版本',
+      permission: 'help:release:view',
+      action: () => void router.push('/help/releases')
+    },
+    {
+      id: 'nav-help-sites',
+      group: '页面导航',
+      label: '客户站点',
+      sub: '帮助中心 · 客户入口、专属访问链接与公开域名',
+      icon: Guide,
+      keywords: 'help sites links 客户站点 客户链接 帮助中心 专属链接',
+      permission: 'help:site:view',
+      action: () => void router.push('/help/sites')
+    },
+    {
+      id: 'nav-demo-portal',
+      group: '页面导航',
+      label: '演示门户配置',
+      sub: '产品演示 · 维护演示入口、加密演示凭据、小程序码与探活',
+      icon: DataBoard,
+      keywords: 'demo portal 产品演示 演示门户 账号 密码 二维码 探活',
+      permission: 'demo:portal:view',
+      action: () => void router.push('/demo-portal')
+    },
+    {
+      id: 'nav-demo-portal-open',
+      group: '页面导航',
+      label: '打开产品演示门户',
+      sub: '产品演示 · 在新标签页打开对外公开产品演示入口 (/demo)',
+      icon: TopRight,
+      keywords: 'demo open 打开 产品演示 公开门户 投屏',
+      permission: 'demo:portal:view',
+      action: () => {
+        window.open('/demo', '_blank', 'noopener')
+      }
     },
     {
       id: 'nav-system-projects',
@@ -218,7 +279,7 @@ const workItemEntries = computed<CommandEntry[]>(() =>
     return {
       id: `item-${item.id}`,
       group: '匹配的需求记录',
-      label: item.description.replace(/!\[[^\]]*\]\([^)]+\)/g, '[截图]').trim() || '[图片需求]',
+      label: formatRichTextSummary(item.description, 100) || '[媒体需求]',
       sub: `${item.code} · ${item.project?.name || ''}${item.moduleName ? ` / ${item.moduleName}` : ''}${item.sprint?.name ? ` · ${item.sprint.name}` : ' · 未排期'}`,
       badge: st.label,
       badgeStyle: { color: st.color, backgroundColor: st.bgColor, borderColor: st.borderColor },

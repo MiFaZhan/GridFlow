@@ -21,6 +21,8 @@ import { useWorkspaceStore } from '@/stores/workspace'
 import { copyText } from '@/utils/clipboard'
 import YunxiaoBindDialog from '@/components/yunxiao/YunxiaoBindDialog.vue'
 import UserPermissionsDrawer from '@/components/system/UserPermissionsDrawer.vue'
+import AppDrawer from '@/components/common/AppDrawer.vue'
+import AppDialog from '@/components/common/AppDialog.vue'
 
 const router = useRouter()
 const auth = useAuthStore()
@@ -743,7 +745,7 @@ onMounted(async () => {
             </template>
           </el-table-column>
 
-          <el-table-column label="操作" width="230" align="right" fixed="right">
+          <el-table-column label="操作" width="230" fixed="right">
             <template #default="{ row }">
               <div class="action-group">
                 <el-button
@@ -822,12 +824,12 @@ onMounted(async () => {
       </div>
     </div>
 
-    <!-- Create / Edit User Dialog -->
-    <el-dialog
+    <!-- Create / Edit User Drawer -->
+    <AppDrawer
       v-model="userDialogVisible"
       :title="editingUserId ? '编辑团队成员' : '新增团队成员'"
-      width="min(460px, 94vw)"
-      :close-on-click-modal="false"
+      size="sm"
+      mode="form"
     >
       <el-form label-position="top">
         <el-form-item label="成员姓名" required>
@@ -887,16 +889,13 @@ onMounted(async () => {
           </div>
         </el-form-item>
 
-        <el-form-item
-          v-if="!editingUserId"
-          label="初始密码（留空则使用系统默认密码）"
-        >
+        <el-form-item v-if="!editingUserId" label="初始密码（留空则自动生成 12 位高强度随机密码）">
           <el-input
             v-model="userForm.password"
             type="password"
             show-password
             autocomplete="new-password"
-            placeholder="留空默认由系统生成或使用默认密码，至少 6 位"
+            placeholder="留空由系统自动生成随机强密码，或手动输入至少 6 位"
           />
         </el-form-item>
       </el-form>
@@ -907,14 +906,14 @@ onMounted(async () => {
           {{ editingUserId ? '保存修改' : '创建成员账号' }}
         </el-button>
       </template>
-    </el-dialog>
+    </AppDrawer>
 
     <!-- Reset Password Dialog -->
-    <el-dialog
+    <AppDialog
       v-model="resetDialogVisible"
       title="重置成员登录密码"
-      width="min(420px, 94vw)"
-      :close-on-click-modal="false"
+      size="xs"
+      mode="confirm"
     >
       <div v-if="resetTargetUser" class="space-y-4">
         <div class="reset-target-banner">
@@ -928,7 +927,7 @@ onMounted(async () => {
         </div>
 
         <el-radio-group v-model="resetMode" class="flex flex-col items-start gap-2">
-          <el-radio value="default">重置为系统默认初始密码</el-radio>
+          <el-radio value="default">自动生成 12 位高强度随机密码（推荐）</el-radio>
           <el-radio value="custom">指定自定义新密码</el-radio>
         </el-radio-group>
 
@@ -948,13 +947,14 @@ onMounted(async () => {
           确认重置密码
         </el-button>
       </template>
-    </el-dialog>
+    </AppDialog>
 
     <!-- Credential Copy Dialog -->
-    <el-dialog
+    <AppDialog
       v-model="credentialDialogVisible"
       :title="credentialResult.title"
-      width="min(420px, 94vw)"
+      size="xs"
+      mode="info"
     >
       <div class="cred-box">
         <div class="cred-row">
@@ -979,7 +979,7 @@ onMounted(async () => {
           复制账号与密码
         </el-button>
       </template>
-    </el-dialog>
+    </AppDialog>
 
     <YunxiaoBindDialog
       v-model="yunxiaoBindDialogVisible"
@@ -1246,8 +1246,13 @@ onMounted(async () => {
 .action-group {
   display: inline-flex;
   align-items: center;
-  justify-content: flex-end;
+  justify-content: flex-start;
   gap: 8px;
+}
+
+.action-group :deep(.el-button.is-link) {
+  padding-inline: 0;
+  border-inline-width: 0;
 }
 
 .action-group :deep(.el-button + .el-button) {

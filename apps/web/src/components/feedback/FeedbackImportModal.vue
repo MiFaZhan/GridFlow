@@ -12,6 +12,7 @@ import {
 import { feedbackApi } from '@/api/feedback'
 import { useAuthStore } from '@/stores/auth'
 import TencentDocsAuthBar from './TencentDocsAuthBar.vue'
+import AppDrawer from '@/components/common/AppDrawer.vue'
 
 const props = defineProps<{
   modelValue: boolean
@@ -129,11 +130,12 @@ async function handleFileSelect(uploadFile: { raw?: File }) {
 }
 
 async function handleCommit() {
-  if (!props.boardId || !preview.value) return
+  if (!props.boardId || !preview.value || committing.value) return
   const itemsToCommit = filteredPreviewItems.value
   committing.value = true
   try {
     const summary = await feedbackApi.commitImport(props.boardId, {
+      importId: preview.value.importId,
       conflictStrategy: conflictStrategy.value,
       externalDocUrl:
         preview.value.sourceType === 'tencent_doc' &&
@@ -173,11 +175,11 @@ async function handleCommit() {
 </script>
 
 <template>
-  <el-dialog
+  <AppDrawer
     :model-value="modelValue"
     :title="`导入 / 同步客户反馈 · ${boardName}`"
-    width="min(880px, 95vw)"
-    :close-on-click-modal="false"
+    size="lg"
+    mode="form"
     @update:model-value="emit('update:modelValue', $event)"
   >
     <div v-if="step === 1" class="space-y-3">
@@ -360,7 +362,7 @@ async function handleCommit() {
         </div>
       </div>
 
-      <el-table :data="filteredPreviewItems.slice(0, 60)" size="small" max-height="300" border>
+      <el-table :data="filteredPreviewItems.slice(0, 60)" size="small" max-height="420" border>
         <el-table-column label="专题" prop="sectionName" width="118" show-overflow-tooltip />
         <el-table-column label="模块" prop="moduleName" width="94" show-overflow-tooltip />
         <el-table-column label="提出人" prop="reporterName" width="84" show-overflow-tooltip />
@@ -410,7 +412,7 @@ async function handleCommit() {
         确认导入入库
       </el-button>
     </template>
-  </el-dialog>
+  </AppDrawer>
 </template>
 
 <style scoped>

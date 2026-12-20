@@ -39,9 +39,14 @@ export const ALL_PERMISSION_CODES = [
   'devops:deploy:view',
   'devops:deploy:trigger',
 
+  // 3.5 版本发布（应用热更新）
+  'release:app:view',
+  'release:app:manage',
+
   // 4. 资源台账
   'asset:server:view',
   'asset:server:manage',
+  'asset:server:logs',
   'asset:service:view',
   'asset:service:manage',
   'asset:service:delete',
@@ -58,7 +63,19 @@ export const ALL_PERMISSION_CODES = [
   'asset:export_full',
   'asset:audit:view',
 
-  // 5. 系统管理
+  // 5. 帮助中心
+  'help:doc:view',
+  'help:doc:manage',
+  'help:release:view',
+  'help:release:manage',
+  'help:site:view',
+  'help:site:manage',
+
+  // 6. 产品演示
+  'demo:portal:view',
+  'demo:portal:manage',
+
+  // 7. 系统管理
   'system:project:manage',
   'system:user:view',
   'system:user:manage',
@@ -70,7 +87,15 @@ export const ALL_PERMISSION_CODES = [
 
 export type PermissionCode = (typeof ALL_PERMISSION_CODES)[number]
 
-export type PermissionDomainKey = 'project' | 'feedback' | 'devops' | 'assets' | 'system'
+export type PermissionDomainKey =
+  | 'project'
+  | 'feedback'
+  | 'devops'
+  | 'release'
+  | 'assets'
+  | 'help'
+  | 'demo'
+  | 'system'
 
 export type PermissionKind = 'page' | 'action' | 'sensitive'
 
@@ -355,9 +380,37 @@ export const PERMISSION_CATALOG: PermissionDomainGroup[] = [
     ]
   },
   {
+    key: 'release',
+    label: '版本发布',
+    description: '控制客户端应用台账、WGT 热更新包与整包上传、灰度放量策略与一键回滚',
+    modules: [
+      {
+        key: 'release-app',
+        label: '应用热更新',
+        items: [
+          {
+            code: 'release:app:view',
+            label: '访问应用热更新',
+            description: '访问「版本发布 → 应用热更新」页，查看应用与版本包台账及客户端接入文档',
+            kind: 'page',
+            risk: 'normal'
+          },
+          {
+            code: 'release:app:manage',
+            label: '管理应用与发布版本',
+            description: '新建/编辑/停用应用、上传 WGT/APK/IPA/HAP 版本包、发布、调整灰度与一键回滚',
+            kind: 'sensitive',
+            risk: 'high',
+            dependsOn: ['release:app:view']
+          }
+        ]
+      }
+    ]
+  },
+  {
     key: 'assets',
     label: '资源台账',
-    description: '控制服务器、服务端口、小程序、域名解析、云账号以及加密凭据',
+    description: '控制服务器、服务端口、小程序、域名解析、云账号以及加密凭据与在线日志',
     modules: [
       {
         key: 'assets-servers',
@@ -376,6 +429,14 @@ export const PERMISSION_CATALOG: PermissionDomainGroup[] = [
             description: '新增、编辑、删除服务器记录与运维面板配置',
             kind: 'action',
             risk: 'medium',
+            dependsOn: ['asset:server:view']
+          },
+          {
+            code: 'asset:server:logs',
+            label: '服务器在线日志 (SSH)',
+            description: '通过 SSH 探测容器/日志文件并在线查看或实时跟踪服务器日志',
+            kind: 'sensitive',
+            risk: 'high',
             dependsOn: ['asset:server:view']
           }
         ]
@@ -513,6 +574,104 @@ export const PERMISSION_CATALOG: PermissionDomainGroup[] = [
             description: '查看资源台账的新增、变更与明文凭据揭露审计记录',
             kind: 'action',
             risk: 'normal'
+          }
+        ]
+      }
+    ]
+  },
+  {
+    key: 'help',
+    label: '帮助中心',
+    description: '控制帮助文档、文档栏目树、产线发布日志以及对外客户站点与专属链接管理',
+    modules: [
+      {
+        key: 'help-docs',
+        label: '文档中心',
+        items: [
+          {
+            code: 'help:doc:view',
+            label: '访问文档中心',
+            description: '访问「文档中心」页，浏览各产线帮助文档与多级栏目树',
+            kind: 'page',
+            risk: 'normal'
+          },
+          {
+            code: 'help:doc:manage',
+            label: '维护文档与栏目',
+            description: '新建/编辑/发布/归档/删除帮助文档、管理栏目树排序、上传图片与视频媒体',
+            kind: 'action',
+            risk: 'medium',
+            dependsOn: ['help:doc:view']
+          }
+        ]
+      },
+      {
+        key: 'help-releases',
+        label: '发布日志',
+        items: [
+          {
+            code: 'help:release:view',
+            label: '访问发布日志',
+            description: '访问「发布日志」页，查看各产线通用版与客户专版发版记录',
+            kind: 'page',
+            risk: 'normal'
+          },
+          {
+            code: 'help:release:manage',
+            label: '维护发布日志',
+            description: '新建/编辑/发布/归档/删除版本发布日志并向客户门户同步更新',
+            kind: 'action',
+            risk: 'medium',
+            dependsOn: ['help:release:view']
+          }
+        ]
+      },
+      {
+        key: 'help-sites',
+        label: '客户站点与链接',
+        items: [
+          {
+            code: 'help:site:view',
+            label: '访问客户站点',
+            description: '访问「客户站点」页，查看各客户入口状态、复制分享链接与预览公开页',
+            kind: 'page',
+            risk: 'normal'
+          },
+          {
+            code: 'help:site:manage',
+            label: '维护客户站点与链接',
+            description: '新建/编辑/启停/删除客户帮助站点、重置客户专属链接 Token 与配置公开域名',
+            kind: 'sensitive',
+            risk: 'high',
+            dependsOn: ['help:site:view']
+          }
+        ]
+      }
+    ]
+  },
+  {
+    key: 'demo',
+    label: '产品演示',
+    description: '控制产品演示门户的产品线展示、加密演示凭据、公司宣传资料、访问口令与探活监控',
+    modules: [
+      {
+        key: 'demo-portal',
+        label: '演示门户配置',
+        items: [
+          {
+            code: 'demo:portal:view',
+            label: '访问产品演示配置',
+            description: '访问「产品演示」页，查看产品演示入口、环境探活状态与口令解锁审计日志',
+            kind: 'page',
+            risk: 'normal'
+          },
+          {
+            code: 'demo:portal:manage',
+            label: '维护演示门户与凭据',
+            description: '新增/编辑/启停演示产品线、维护加密演示账号密码、上传小程序码与画册、修改内部访问口令与探活告警',
+            kind: 'sensitive',
+            risk: 'high',
+            dependsOn: ['demo:portal:view']
           }
         ]
       }
@@ -677,13 +836,21 @@ export const MEMBER_DEFAULT_PERMISSIONS: PermissionCode[] = [
   'devops:repo:view',
   'devops:deploy:view',
   'devops:deploy:trigger',
+  'release:app:view',
   'asset:server:view',
+  'asset:server:logs',
   'asset:service:view',
   'asset:service:manage',
   'asset:miniprogram:view',
   'asset:domain:view',
   'asset:dns:manage',
-  'asset:export'
+  'asset:export',
+  'help:doc:view',
+  'help:doc:manage',
+  'help:release:view',
+  'help:release:manage',
+  'help:site:view',
+  'demo:portal:view'
 ]
 
 export const PM_DEFAULT_PERMISSIONS: PermissionCode[] = [
@@ -710,11 +877,21 @@ export const PM_DEFAULT_PERMISSIONS: PermissionCode[] = [
   'feedback:export_internal',
   'devops:repo:view',
   'devops:deploy:view',
+  'release:app:view',
+  'release:app:manage',
   'asset:server:view',
   'asset:service:view',
   'asset:miniprogram:view',
   'asset:domain:view',
   'asset:export',
+  'help:doc:view',
+  'help:doc:manage',
+  'help:release:view',
+  'help:release:manage',
+  'help:site:view',
+  'help:site:manage',
+  'demo:portal:view',
+  'demo:portal:manage',
   'system:project:manage'
 ]
 
@@ -727,8 +904,11 @@ export const OPS_DEFAULT_PERMISSIONS: PermissionCode[] = [
   'devops:repo:view',
   'devops:deploy:view',
   'devops:deploy:trigger',
+  'release:app:view',
+  'release:app:manage',
   'asset:server:view',
   'asset:server:manage',
+  'asset:server:logs',
   'asset:service:view',
   'asset:service:manage',
   'asset:service:delete',
@@ -744,6 +924,7 @@ export const OPS_DEFAULT_PERMISSIONS: PermissionCode[] = [
   'asset:export',
   'asset:export_full',
   'asset:audit:view',
+  'demo:portal:view',
   'system:storage:manage',
   'system:log:view'
 ]
@@ -756,7 +937,11 @@ export const VIEWER_DEFAULT_PERMISSIONS: PermissionCode[] = [
   'project:analytics:view',
   'work_item:export',
   'feedback:view',
-  'feedback:export'
+  'feedback:export',
+  'help:doc:view',
+  'help:release:view',
+  'help:site:view',
+  'demo:portal:view'
 ]
 
 export const PRESET_ROLE_TEMPLATES: PresetRoleTemplate[] = [
@@ -793,7 +978,7 @@ export const PRESET_ROLE_TEMPLATES: PresetRoleTemplate[] = [
   {
     code: 'OPS',
     name: '运维人员',
-    description: '负责资源台账维护、云账号与 DNS 解析管理、部署流水线与存储配置',
+    description: '负责资源台账维护、云账号与 DNS 解析管理、服务器日志、部署流水线与存储配置',
     color: '#0d9488',
     isSystem: false,
     isSuperAdmin: false,
@@ -881,7 +1066,16 @@ export const IMAGE_UPLOAD_PERMISSIONS: readonly PermissionCode[] = [
   'work_item:manage_all',
   'feedback:submit',
   'feedback:review',
-  'feedback:convert'
+  'feedback:convert',
+  'help:doc:manage'
+]
+
+export const ATTACHMENT_UPLOAD_PERMISSIONS: readonly PermissionCode[] = IMAGE_UPLOAD_PERMISSIONS
+
+export const HELP_READ_PERMISSIONS: readonly PermissionCode[] = [
+  'help:doc:view',
+  'help:release:view',
+  'help:site:view'
 ]
 
 export const ASSET_READ_PERMISSIONS: readonly PermissionCode[] = [

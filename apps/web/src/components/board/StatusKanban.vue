@@ -1,14 +1,14 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
 import { ElMessage } from 'element-plus'
-import { Picture } from '@element-plus/icons-vue'
+import { Paperclip, Picture } from '@element-plus/icons-vue'
 import {
   canEditWorkItem,
   getPriorityMeta,
   getStatusMeta,
   getTypeMeta,
   KANBAN_STATUS_ORDER,
-  parseEmbeddedImages,
+  parseRichContent,
   type WorkItemDTO,
   type WorkItemStatus
 } from '@proj-manager/shared'
@@ -100,6 +100,21 @@ async function onDrop(targetStatus: WorkItemStatus) {
     // error toast handled by interceptor
   }
 }
+function getCardMediaSummary(item: WorkItemDTO) {
+  const desc = parseRichContent(item.description)
+  const remark = parseRichContent(item.remark)
+  return {
+    title:
+      desc.text ||
+      (desc.attachments.length > 0
+        ? `[附件：${desc.attachments[0].name}]`
+        : desc.images.length > 0
+          ? '[图片需求]'
+          : ''),
+    imageCount: desc.images.length + remark.images.length,
+    attachmentCount: desc.attachments.length + remark.attachments.length
+  }
+}
 </script>
 
 <template>
@@ -161,14 +176,26 @@ async function onDrop(targetStatus: WorkItemStatus) {
             </div>
 
             <p class="kanban-desc">
-              {{ parseEmbeddedImages(item.description).text || '[图片需求]' }}
+              {{ getCardMediaSummary(item).title }}
             </p>
             <div
-              v-if="parseEmbeddedImages(item.description).images.length > 0"
-              class="mt-1.5 inline-flex items-center gap-1 text-[11px] px-1.5 py-0.5 rounded bg-slate-100 text-slate-600"
+              v-if="getCardMediaSummary(item).imageCount > 0 || getCardMediaSummary(item).attachmentCount > 0"
+              class="mt-1.5 flex items-center flex-wrap gap-1.5"
             >
-              <el-icon :size="11"><Picture /></el-icon>
-              <span>{{ parseEmbeddedImages(item.description).images.length }} 张截图</span>
+              <span
+                v-if="getCardMediaSummary(item).imageCount > 0"
+                class="inline-flex items-center gap-1 text-[11px] px-1.5 py-0.5 rounded bg-slate-100 text-slate-600"
+              >
+                <el-icon :size="11"><Picture /></el-icon>
+                <span>{{ getCardMediaSummary(item).imageCount }} 张截图</span>
+              </span>
+              <span
+                v-if="getCardMediaSummary(item).attachmentCount > 0"
+                class="inline-flex items-center gap-1 text-[11px] px-1.5 py-0.5 rounded bg-indigo-50 text-indigo-700"
+              >
+                <el-icon :size="11"><Paperclip /></el-icon>
+                <span>{{ getCardMediaSummary(item).attachmentCount }} 个附件</span>
+              </span>
             </div>
 
             <div class="flex items-center justify-between mt-2.5 pt-2 border-t border-slate-100">

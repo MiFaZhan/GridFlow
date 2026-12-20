@@ -4,6 +4,7 @@ import { useRoute } from 'vue-router'
 import dayjs from 'dayjs'
 import { DataAnalysis, Download, Filter, Search, Upload } from '@element-plus/icons-vue'
 import {
+  formatRichTextSummary,
   getPriorityMeta,
   getStatusMeta,
   getTypeMeta,
@@ -818,8 +819,8 @@ function formatShortTime(iso: string) {
                 </td>
 
                 <td class="pm-grid-cell">
-                  <div class="desc-cell" :title="item.description">
-                    <RichCellContent :content="item.description" :max-thumbs="3" />
+                  <div class="desc-cell" :title="formatRichTextSummary(item.description, 300)">
+                    <RichCellContent :content="item.description" :max-thumbs="3" :max-files="2" />
                   </div>
                 </td>
 
@@ -855,8 +856,8 @@ function formatShortTime(iso: string) {
                 </td>
 
                 <td class="pm-grid-cell">
-                  <div class="desc-cell" :title="item.remark || ''">
-                    <RichCellContent :content="item.remark" compact :max-thumbs="2" />
+                  <div class="desc-cell" :title="formatRichTextSummary(item.remark, 300)">
+                    <RichCellContent :content="item.remark" compact :max-thumbs="2" :max-files="2" />
                   </div>
                 </td>
 

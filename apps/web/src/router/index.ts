@@ -16,6 +16,7 @@ declare module 'vue-router' {
 const routeLoaders = {
   login: () => import('@/views/LoginView.vue'),
   layout: () => import('@/layouts/MainLayout.vue'),
+  workbench: () => import('@/views/WorkbenchView.vue'),
   'public-feedback': () => import('@/views/PublicFeedbackView.vue'),
   'customer-feedback': () => import('@/views/CustomerFeedbackView.vue'),
   'assets-servers': () => import('@/views/assets/AssetsServersView.vue'),
@@ -38,7 +39,16 @@ const routeLoaders = {
   'system-work-item-meta': () => import('@/views/system/WorkItemMetaView.vue'),
   'system-api-tokens': () => import('@/views/system/ApiTokensView.vue'),
   'code-repos': () => import('@/views/CodeReposView.vue'),
-  deployments: () => import('@/views/DeploymentsView.vue')
+  deployments: () => import('@/views/DeploymentsView.vue'),
+  'release-app-updates': () => import('@/views/release/AppReleaseView.vue'),
+  'help-docs': () => import('@/views/help/HelpDocsView.vue'),
+  'help-doc-editor': () => import('@/views/help/HelpDocEditorView.vue'),
+  'help-releases': () => import('@/views/help/HelpReleasesView.vue'),
+  'help-sites': () => import('@/views/help/HelpSitesView.vue'),
+  'help-preview': () => import('@/views/help/HelpDocPreviewView.vue'),
+  'public-help': () => import('@/views/help/PublicHelpCenterView.vue'),
+  'demo-portal': () => import('@/views/demo/DemoPortalManageView.vue'),
+  'public-demo-portal': () => import('@/views/demo/PublicDemoPortalView.vue')
 } as const
 
 type RouteLoaderKey = keyof typeof routeLoaders
@@ -73,6 +83,42 @@ const router = createRouter({
       meta: { public: true, title: '需求反馈与版本进度' }
     },
     {
+      path: '/r/:token',
+      name: 'public-help-root',
+      component: routeLoaders['public-help'],
+      meta: { public: true, title: '帮助中心' }
+    },
+    {
+      path: '/r/:token/docs/:slug',
+      name: 'public-help-doc',
+      component: routeLoaders['public-help'],
+      meta: { public: true, title: '帮助文档' }
+    },
+    {
+      path: '/r/:token/changelog',
+      name: 'public-help-changelog',
+      component: routeLoaders['public-help'],
+      meta: { public: true, title: '更新日志' }
+    },
+    {
+      path: '/r/:token/export-jobs',
+      name: 'public-help-exports',
+      component: routeLoaders['public-help'],
+      meta: { public: true, title: '文档导出任务' }
+    },
+    {
+      path: '/demo',
+      name: 'public-demo-portal',
+      component: routeLoaders['public-demo-portal'],
+      meta: { public: true, title: '产品演示门户' }
+    },
+    {
+      path: '/help-preview',
+      name: 'help-preview',
+      component: routeLoaders['help-preview'],
+      meta: { title: '客户视角预览', permission: 'help:doc:view' }
+    },
+    {
       path: '/',
       component: routeLoaders.layout,
       redirect: () => {
@@ -80,6 +126,12 @@ const router = createRouter({
         return auth.getLandingPath()
       },
       children: [
+        {
+          path: 'workbench',
+          name: 'workbench',
+          component: routeLoaders.workbench,
+          meta: { title: '工作台' }
+        },
         {
           path: 'customer-feedback',
           name: 'customer-feedback',
@@ -115,6 +167,42 @@ const router = createRouter({
           name: 'assets-cloud-accounts',
           component: routeLoaders['assets-cloud-accounts'],
           meta: { title: '云账号', permission: 'asset:cloud_account:view' }
+        },
+        {
+          path: 'help/docs',
+          name: 'help-docs',
+          component: routeLoaders['help-docs'],
+          meta: { title: '文档中心', permission: 'help:doc:view' }
+        },
+        {
+          path: 'help/docs/new',
+          name: 'help-doc-create',
+          component: routeLoaders['help-doc-editor'],
+          meta: { title: '新建文档', permission: 'help:doc:manage' }
+        },
+        {
+          path: 'help/docs/:id/edit',
+          name: 'help-doc-edit',
+          component: routeLoaders['help-doc-editor'],
+          meta: { title: '编辑文档', permission: 'help:doc:view' }
+        },
+        {
+          path: 'help/releases',
+          name: 'help-releases',
+          component: routeLoaders['help-releases'],
+          meta: { title: '发布日志', permission: 'help:release:view' }
+        },
+        {
+          path: 'help/sites',
+          name: 'help-sites',
+          component: routeLoaders['help-sites'],
+          meta: { title: '客户站点', permission: 'help:site:view' }
+        },
+        {
+          path: 'demo-portal',
+          name: 'demo-portal',
+          component: routeLoaders['demo-portal'],
+          meta: { title: '演示门户配置', permission: 'demo:portal:view' }
         },
         {
           path: 'sprints',
@@ -237,6 +325,12 @@ const router = createRouter({
           name: 'deployments',
           component: routeLoaders.deployments,
           meta: { title: '服务部署', permission: 'devops:deploy:view' }
+        },
+        {
+          path: 'release/app-updates',
+          name: 'release-app-updates',
+          component: routeLoaders['release-app-updates'],
+          meta: { title: '应用热更新', permission: 'release:app:view' }
         }
       ]
     },

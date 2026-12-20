@@ -42,6 +42,8 @@ import {
 import { commitLedger, previewLedger } from './importer.js'
 import { exportLedger } from './exporter.js'
 import { AliyunApiError, registerDomainRoutes } from './domains-routes.js'
+import { registerServerLogRoutes } from './server-logs-routes.js'
+import { ServerSshError } from './server-logs.js'
 
 const idParam = (params: unknown) => z.object({ id: z.coerce.number().int().positive() }).parse(params).id
 const idQuery = z.coerce.number().int().positive().optional()
@@ -84,21 +86,15 @@ export async function assetRoutes(root: FastifyInstance) {
         reply.header('Cache-Control', 'no-store')
       })
       app.setErrorHandler((error: Error & { statusCode?: number }, _req, reply) => {
-        if (error instanceof z.ZodError)
-          return reply
-            .code(400)
-            .send({ message: '字段格式有误：' + error.issues.map((i) => i.path.join('.')).join('、') })
-        if (error instanceof Prisma.PrismaClientKnownRequestError) {
-          if (error.code === 'P2025') return reply.code(404).send({ message: '记录不存在' })
-          if (error.code === 'P2002') return reply.code(409).send({ message: '唯一标识已被占用' })
-          if (error.code === 'P2003') return reply.code(400).send({ message: '关联记录不存在' })
-          if (error.code === 'P2034') return reply.code(409).send({ message: '数据正在被修改，请刷新重试' })
-        }
         if (error instanceof AliyunApiError) {
           return reply.code(error.statusCode).send({ message: error.message, code: error.code })
         }
-        const status = error.statusCode ?? 500
-        return reply.code(status).send({ message: status < 500 ? error.message : '资源台账操作失败' })
+        if (error instanceof ServerSshError) {
+          return reply
+            .code(error.statusCode)
+            .send({ message: error.message, code: error.code, credentialSource: error.credentialSource })
+        }
+        throw error // 交由全局处理参数、数据库与鉴权依赖异常
       })
       app.get('/summary', canReadAnyAsset, async (req) => {
         const canViewServers = hasPermission(req.user, 'asset:server:view')
@@ -163,7 +159,12 @@ export async function assetRoutes(root: FastifyInstance) {
           where: {
             ...where,
             OR: k
-              ? [{ name: { contains: k } }, { ip: { contains: k } }, { purpose: { contains: k } }]
+              ? [
+                  { name: { contains: k } },
+                  { ip: { contains: k } },
+                  { internalIp: { contains: k } },
+                  { purpose: { contains: k } }
+                ]
               : undefined
           },
           include: serverInclude,
@@ -520,6 +521,7 @@ export async function assetRoutes(root: FastifyInstance) {
         return { total, items }
       })
       registerDomainRoutes(app)
+      registerServerLogRoutes(app)
     },
     { prefix: '/api/assets' }
   )

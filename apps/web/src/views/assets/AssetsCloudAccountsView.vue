@@ -78,7 +78,7 @@ function jumpToDomains(cloudAccountId: number) {
             <th>阿里云 OpenAPI / 域名</th>
             <th>关联手机 / 邮箱</th>
             <th style="text-align: center">主机</th>
-            <th v-if="canEdit" style="text-align: right">操作</th>
+            <th v-if="canEdit">操作</th>
           </tr>
         </thead>
 
@@ -260,7 +260,7 @@ function jumpToDomains(cloudAccountId: number) {
             </td>
 
             <!-- Actions -->
-            <td v-if="canEdit" class="pm-grid-cell" style="text-align: right">
+            <td v-if="canEdit" class="pm-grid-cell">
               <div class="asset-action-group">
                 <el-button link type="primary" size="small" @click="edit(row)">编辑</el-button>
                 <el-button link type="danger" size="small" @click="remove(row)">删除</el-button>

@@ -40,6 +40,8 @@ export interface DdlMigration {
   columnModifications?: DdlColumnModifySpec[]
   indexes?: DdlIndexSpec[]
   foreignKeys?: DdlForeignKeySpec[]
+  /** One-time idempotent data backfill SQL statements executed before recording this migration */
+  postMigrateSql?: string[]
 }
 
 export const MIGRATION_TABLE_NAME = '_app_schema_migrations'
@@ -1444,7 +1446,6 @@ CREATE TABLE IF NOT EXISTS \`api_tokens\` (
         ]
       }
     ],
-    columns: [{ table: 'users', column: 'kind', definitionSql: "VARCHAR(16) NOT NULL DEFAULT 'HUMAN'" }],
     foreignKeys: [
       {
         table: 'api_tokens',
@@ -1478,6 +1479,714 @@ CREATE TABLE IF NOT EXISTS \`api_tokens\` (
         requiredTypeToken: 'varchar',
         modifySql:
           "ALTER TABLE `sprint_carry_over_records` MODIFY COLUMN `status_at_carry` VARCHAR(32) NOT NULL DEFAULT 'NOT_STARTED'"
+      }
+    ]
+  },
+  {
+    id: '20261214_011_user_server_ssh_credentials',
+    description: '新增个人服务器 SSH 凭据表（支持个人加密托管与失效重录）',
+    tables: [
+      {
+        name: 'user_server_ssh_credentials',
+        createSql: `
+CREATE TABLE IF NOT EXISTS \`user_server_ssh_credentials\` (
+  \`id\` INTEGER NOT NULL AUTO_INCREMENT,
+  \`user_id\` INTEGER NOT NULL,
+  \`server_id\` INTEGER NOT NULL,
+  \`ssh_account\` VARCHAR(64) NOT NULL,
+  \`ssh_password_encrypted\` TEXT NOT NULL,
+  \`ssh_password_mask\` VARCHAR(64) NOT NULL,
+  \`last_verified_at\` DATETIME(3) NULL,
+  \`created_at\` DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+  \`updated_at\` DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3),
+
+  UNIQUE INDEX \`user_server_ssh_credentials_user_id_server_id_key\`(\`user_id\`, \`server_id\`),
+  INDEX \`user_server_ssh_credentials_server_id_idx\`(\`server_id\`),
+  PRIMARY KEY (\`id\`)
+) DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
+        `.trim(),
+        columns: [
+          { name: 'id', definitionSql: 'INTEGER NOT NULL AUTO_INCREMENT' },
+          { name: 'user_id', definitionSql: 'INTEGER NOT NULL' },
+          { name: 'server_id', definitionSql: 'INTEGER NOT NULL' },
+          { name: 'ssh_account', definitionSql: "VARCHAR(64) NOT NULL DEFAULT 'root'" },
+          { name: 'ssh_password_encrypted', definitionSql: 'TEXT NOT NULL' },
+          { name: 'ssh_password_mask', definitionSql: "VARCHAR(64) NOT NULL DEFAULT '••••••••'" },
+          { name: 'last_verified_at', definitionSql: 'DATETIME(3) NULL' },
+          { name: 'created_at', definitionSql: 'DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3)' },
+          {
+            name: 'updated_at',
+            definitionSql: 'DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3)'
+          }
+        ]
+      }
+    ],
+    foreignKeys: [
+      {
+        table: 'user_server_ssh_credentials',
+        referencedTable: 'users',
+        constraintName: 'user_server_ssh_credentials_user_id_fkey',
+        addSql:
+          'ALTER TABLE `user_server_ssh_credentials` ADD CONSTRAINT `user_server_ssh_credentials_user_id_fkey` FOREIGN KEY (`user_id`) REFERENCES `users`(`id`) ON DELETE CASCADE ON UPDATE CASCADE'
+      },
+      {
+        table: 'user_server_ssh_credentials',
+        referencedTable: 'asset_servers',
+        constraintName: 'user_server_ssh_credentials_server_id_fkey',
+        addSql:
+          'ALTER TABLE `user_server_ssh_credentials` ADD CONSTRAINT `user_server_ssh_credentials_server_id_fkey` FOREIGN KEY (`server_id`) REFERENCES `asset_servers`(`id`) ON DELETE CASCADE ON UPDATE CASCADE'
+      }
+    ]
+  },
+  {
+    id: '20261214_012_asset_server_internal_ip',
+    description: '服务器台账新增内网 IP 字段（优先走 VPC 内网 SSH，无需公网放行 22 端口）',
+    columns: [
+      {
+        table: 'asset_servers',
+        column: 'internal_ip',
+        definitionSql: 'VARCHAR(64) NULL'
+      }
+    ]
+  },
+  {
+    id: '20261214_013_asset_domain_projects',
+    description: '新增域名与项目多对多关联表（asset_domain_projects）并回填历史单项目关联数据',
+    tables: [
+      {
+        name: 'asset_domain_projects',
+        createSql: `
+CREATE TABLE IF NOT EXISTS \`asset_domain_projects\` (
+  \`domain_id\` INTEGER NOT NULL,
+  \`project_id\` INTEGER NOT NULL,
+  \`created_at\` DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+
+  INDEX \`asset_domain_projects_project_id_idx\`(\`project_id\`),
+  PRIMARY KEY (\`domain_id\`, \`project_id\`)
+) DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
+        `.trim(),
+        columns: [
+          { name: 'domain_id', definitionSql: 'INTEGER NOT NULL DEFAULT 0' },
+          { name: 'project_id', definitionSql: 'INTEGER NOT NULL DEFAULT 0' },
+          { name: 'created_at', definitionSql: 'DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3)' }
+        ]
+      }
+    ],
+    foreignKeys: [
+      {
+        table: 'asset_domain_projects',
+        referencedTable: 'asset_domains',
+        constraintName: 'asset_domain_projects_domain_id_fkey',
+        addSql:
+          'ALTER TABLE `asset_domain_projects` ADD CONSTRAINT `asset_domain_projects_domain_id_fkey` FOREIGN KEY (`domain_id`) REFERENCES `asset_domains`(`id`) ON DELETE CASCADE ON UPDATE CASCADE'
+      },
+      {
+        table: 'asset_domain_projects',
+        referencedTable: 'projects',
+        constraintName: 'asset_domain_projects_project_id_fkey',
+        addSql:
+          'ALTER TABLE `asset_domain_projects` ADD CONSTRAINT `asset_domain_projects_project_id_fkey` FOREIGN KEY (`project_id`) REFERENCES `projects`(`id`) ON DELETE CASCADE ON UPDATE CASCADE'
+      }
+    ],
+    postMigrateSql: [
+      `INSERT IGNORE INTO \`asset_domain_projects\` (\`domain_id\`, \`project_id\`, \`created_at\`)
+SELECT d.\`id\`, d.\`project_id\`, COALESCE(d.\`updated_at\`, d.\`created_at\`, NOW(3))
+FROM \`asset_domains\` d
+INNER JOIN \`projects\` p ON p.\`id\` = d.\`project_id\`
+WHERE d.\`project_id\` IS NOT NULL`
+    ]
+  },
+  {
+    id: '20261214_014_help_center_tables',
+    description: '新增帮助中心五张业务表（help_sites / help_releases / help_doc_categories / help_docs / help_export_jobs）',
+    tables: [
+      {
+        name: 'help_sites',
+        createSql: `
+CREATE TABLE IF NOT EXISTS \`help_sites\` (
+  \`id\` INTEGER NOT NULL AUTO_INCREMENT,
+  \`name\` VARCHAR(120) NOT NULL,
+  \`product_line\` VARCHAR(80) NOT NULL,
+  \`customer_name\` VARCHAR(120) NOT NULL,
+  \`slug\` VARCHAR(120) NOT NULL,
+  \`share_token\` VARCHAR(40) NOT NULL,
+  \`description\` TEXT NOT NULL,
+  \`is_general\` BOOLEAN NOT NULL DEFAULT false,
+  \`status\` ENUM('ACTIVE', 'DISABLED') NOT NULL DEFAULT 'ACTIVE',
+  \`linked_project_id\` INTEGER NULL,
+  \`linked_feedback_board_id\` INTEGER NULL,
+  \`created_by_id\` INTEGER NULL,
+  \`created_at\` DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+  \`updated_at\` DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+
+  UNIQUE INDEX \`help_sites_slug_key\`(\`slug\`),
+  UNIQUE INDEX \`help_sites_share_token_key\`(\`share_token\`),
+  INDEX \`help_sites_product_line_idx\`(\`product_line\`),
+  INDEX \`help_sites_status_idx\`(\`status\`),
+  INDEX \`help_sites_linked_project_id_idx\`(\`linked_project_id\`),
+  INDEX \`help_sites_linked_feedback_board_id_idx\`(\`linked_feedback_board_id\`),
+  PRIMARY KEY (\`id\`)
+) DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
+        `.trim(),
+        columns: [
+          { name: 'id', definitionSql: 'INTEGER NOT NULL AUTO_INCREMENT' },
+          { name: 'name', definitionSql: "VARCHAR(120) NOT NULL DEFAULT ''" },
+          { name: 'product_line', definitionSql: "VARCHAR(80) NOT NULL DEFAULT ''" },
+          { name: 'customer_name', definitionSql: "VARCHAR(120) NOT NULL DEFAULT ''" },
+          { name: 'slug', definitionSql: "VARCHAR(120) NOT NULL DEFAULT ''" },
+          { name: 'share_token', definitionSql: "VARCHAR(40) NOT NULL DEFAULT ''" },
+          { name: 'description', definitionSql: 'TEXT NOT NULL' },
+          { name: 'is_general', definitionSql: 'BOOLEAN NOT NULL DEFAULT false' },
+          { name: 'status', definitionSql: "ENUM('ACTIVE', 'DISABLED') NOT NULL DEFAULT 'ACTIVE'" },
+          { name: 'linked_project_id', definitionSql: 'INTEGER NULL' },
+          { name: 'linked_feedback_board_id', definitionSql: 'INTEGER NULL' },
+          { name: 'created_by_id', definitionSql: 'INTEGER NULL' },
+          { name: 'created_at', definitionSql: 'DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3)' },
+          { name: 'updated_at', definitionSql: 'DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3)' }
+        ]
+      },
+      {
+        name: 'help_releases',
+        createSql: `
+CREATE TABLE IF NOT EXISTS \`help_releases\` (
+  \`id\` INTEGER NOT NULL AUTO_INCREMENT,
+  \`site_id\` INTEGER NOT NULL,
+  \`version\` VARCHAR(80) NOT NULL,
+  \`title\` VARCHAR(200) NOT NULL,
+  \`release_type\` ENUM('FEATURE', 'MAJOR', 'MINOR', 'PATCH') NOT NULL DEFAULT 'FEATURE',
+  \`release_date\` DATE NOT NULL,
+  \`status\` ENUM('DRAFT', 'PUBLISHED', 'ARCHIVED') NOT NULL DEFAULT 'DRAFT',
+  \`summary\` TEXT NOT NULL,
+  \`highlights_json\` TEXT NOT NULL,
+  \`created_by_id\` INTEGER NULL,
+  \`created_at\` DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+  \`updated_at\` DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+
+  INDEX \`help_releases_site_id_release_date_idx\`(\`site_id\`, \`release_date\`),
+  INDEX \`help_releases_status_idx\`(\`status\`),
+  PRIMARY KEY (\`id\`)
+) DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
+        `.trim(),
+        columns: [
+          { name: 'id', definitionSql: 'INTEGER NOT NULL AUTO_INCREMENT' },
+          { name: 'site_id', definitionSql: 'INTEGER NOT NULL DEFAULT 0' },
+          { name: 'version', definitionSql: "VARCHAR(80) NOT NULL DEFAULT ''" },
+          { name: 'title', definitionSql: "VARCHAR(200) NOT NULL DEFAULT ''" },
+          { name: 'release_type', definitionSql: "ENUM('FEATURE', 'MAJOR', 'MINOR', 'PATCH') NOT NULL DEFAULT 'FEATURE'" },
+          { name: 'release_date', definitionSql: "DATE NOT NULL DEFAULT '2026-01-01'" },
+          { name: 'status', definitionSql: "ENUM('DRAFT', 'PUBLISHED', 'ARCHIVED') NOT NULL DEFAULT 'DRAFT'" },
+          { name: 'summary', definitionSql: 'TEXT NOT NULL' },
+          { name: 'highlights_json', definitionSql: 'TEXT NOT NULL' },
+          { name: 'created_by_id', definitionSql: 'INTEGER NULL' },
+          { name: 'created_at', definitionSql: 'DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3)' },
+          { name: 'updated_at', definitionSql: 'DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3)' }
+        ]
+      },
+      {
+        name: 'help_doc_categories',
+        createSql: `
+CREATE TABLE IF NOT EXISTS \`help_doc_categories\` (
+  \`id\` INTEGER NOT NULL AUTO_INCREMENT,
+  \`site_id\` INTEGER NULL,
+  \`parent_id\` INTEGER NULL,
+  \`name\` VARCHAR(120) NOT NULL,
+  \`slug\` VARCHAR(120) NOT NULL,
+  \`sort_order\` INTEGER NOT NULL DEFAULT 0,
+  \`status\` ENUM('ACTIVE', 'DISABLED') NOT NULL DEFAULT 'ACTIVE',
+  \`is_default_open\` BOOLEAN NOT NULL DEFAULT true,
+  \`created_at\` DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+  \`updated_at\` DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+
+  INDEX \`help_doc_categories_site_id_idx\`(\`site_id\`),
+  INDEX \`help_doc_categories_parent_id_idx\`(\`parent_id\`),
+  INDEX \`help_doc_categories_sort_order_idx\`(\`sort_order\`),
+  PRIMARY KEY (\`id\`)
+) DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
+        `.trim(),
+        columns: [
+          { name: 'id', definitionSql: 'INTEGER NOT NULL AUTO_INCREMENT' },
+          { name: 'site_id', definitionSql: 'INTEGER NULL' },
+          { name: 'parent_id', definitionSql: 'INTEGER NULL' },
+          { name: 'name', definitionSql: "VARCHAR(120) NOT NULL DEFAULT ''" },
+          { name: 'slug', definitionSql: "VARCHAR(120) NOT NULL DEFAULT ''" },
+          { name: 'sort_order', definitionSql: 'INTEGER NOT NULL DEFAULT 0' },
+          { name: 'status', definitionSql: "ENUM('ACTIVE', 'DISABLED') NOT NULL DEFAULT 'ACTIVE'" },
+          { name: 'is_default_open', definitionSql: 'BOOLEAN NOT NULL DEFAULT true' },
+          { name: 'created_at', definitionSql: 'DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3)' },
+          { name: 'updated_at', definitionSql: 'DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3)' }
+        ]
+      },
+      {
+        name: 'help_docs',
+        createSql: `
+CREATE TABLE IF NOT EXISTS \`help_docs\` (
+  \`id\` INTEGER NOT NULL AUTO_INCREMENT,
+  \`site_id\` INTEGER NULL,
+  \`category_id\` INTEGER NOT NULL,
+  \`title\` VARCHAR(200) NOT NULL,
+  \`slug\` VARCHAR(160) NOT NULL,
+  \`summary\` TEXT NOT NULL,
+  \`content\` MEDIUMTEXT NOT NULL,
+  \`status\` ENUM('DRAFT', 'PUBLISHED', 'ARCHIVED') NOT NULL DEFAULT 'DRAFT',
+  \`sort_order\` INTEGER NOT NULL DEFAULT 0,
+  \`is_pinned\` BOOLEAN NOT NULL DEFAULT false,
+  \`internal_note\` VARCHAR(500) NOT NULL DEFAULT '',
+  \`created_by_id\` INTEGER NULL,
+  \`updated_by_id\` INTEGER NULL,
+  \`created_at\` DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+  \`updated_at\` DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+
+  INDEX \`help_docs_site_id_slug_idx\`(\`site_id\`, \`slug\`),
+  INDEX \`help_docs_category_id_idx\`(\`category_id\`),
+  INDEX \`help_docs_status_idx\`(\`status\`),
+  INDEX \`help_docs_is_pinned_sort_order_idx\`(\`is_pinned\`, \`sort_order\`),
+  PRIMARY KEY (\`id\`)
+) DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
+        `.trim(),
+        columns: [
+          { name: 'id', definitionSql: 'INTEGER NOT NULL AUTO_INCREMENT' },
+          { name: 'site_id', definitionSql: 'INTEGER NULL' },
+          { name: 'category_id', definitionSql: 'INTEGER NOT NULL DEFAULT 0' },
+          { name: 'title', definitionSql: "VARCHAR(200) NOT NULL DEFAULT ''" },
+          { name: 'slug', definitionSql: "VARCHAR(160) NOT NULL DEFAULT ''" },
+          { name: 'summary', definitionSql: 'TEXT NOT NULL' },
+          { name: 'content', definitionSql: 'MEDIUMTEXT NOT NULL' },
+          { name: 'status', definitionSql: "ENUM('DRAFT', 'PUBLISHED', 'ARCHIVED') NOT NULL DEFAULT 'DRAFT'" },
+          { name: 'sort_order', definitionSql: 'INTEGER NOT NULL DEFAULT 0' },
+          { name: 'is_pinned', definitionSql: 'BOOLEAN NOT NULL DEFAULT false' },
+          { name: 'internal_note', definitionSql: "VARCHAR(500) NOT NULL DEFAULT ''" },
+          { name: 'created_by_id', definitionSql: 'INTEGER NULL' },
+          { name: 'updated_by_id', definitionSql: 'INTEGER NULL' },
+          { name: 'created_at', definitionSql: 'DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3)' },
+          { name: 'updated_at', definitionSql: 'DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3)' }
+        ]
+      },
+      {
+        name: 'help_export_jobs',
+        createSql: `
+CREATE TABLE IF NOT EXISTS \`help_export_jobs\` (
+  \`id\` VARCHAR(32) NOT NULL,
+  \`site_id\` INTEGER NOT NULL,
+  \`access_token\` VARCHAR(40) NOT NULL,
+  \`owner\` VARCHAR(32) NOT NULL,
+  \`format\` VARCHAR(8) NOT NULL,
+  \`status\` VARCHAR(12) NOT NULL DEFAULT 'queued',
+  \`progress\` INTEGER NOT NULL DEFAULT 0,
+  \`attempts\` INTEGER NOT NULL DEFAULT 0,
+  \`filename\` VARCHAR(255) NULL,
+  \`error_message\` TEXT NULL,
+  \`created_at\` DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+  \`finished_at\` DATETIME(3) NULL,
+
+  INDEX \`help_export_jobs_status_created_at_idx\`(\`status\`, \`created_at\`),
+  INDEX \`help_export_jobs_site_id_access_token_owner_created_at_idx\`(\`site_id\`, \`access_token\`, \`owner\`, \`created_at\`),
+  PRIMARY KEY (\`id\`)
+) DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
+        `.trim(),
+        columns: [
+          { name: 'id', definitionSql: "VARCHAR(32) NOT NULL DEFAULT ''" },
+          { name: 'site_id', definitionSql: 'INTEGER NOT NULL DEFAULT 0' },
+          { name: 'access_token', definitionSql: "VARCHAR(40) NOT NULL DEFAULT ''" },
+          { name: 'owner', definitionSql: "VARCHAR(32) NOT NULL DEFAULT ''" },
+          { name: 'format', definitionSql: "VARCHAR(8) NOT NULL DEFAULT 'pdf'" },
+          { name: 'status', definitionSql: "VARCHAR(12) NOT NULL DEFAULT 'queued'" },
+          { name: 'progress', definitionSql: 'INTEGER NOT NULL DEFAULT 0' },
+          { name: 'attempts', definitionSql: 'INTEGER NOT NULL DEFAULT 0' },
+          { name: 'filename', definitionSql: 'VARCHAR(255) NULL' },
+          { name: 'error_message', definitionSql: 'TEXT NULL' },
+          { name: 'created_at', definitionSql: 'DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3)' },
+          { name: 'finished_at', definitionSql: 'DATETIME(3) NULL' }
+        ]
+      }
+    ],
+    foreignKeys: [
+      {
+        table: 'help_sites',
+        referencedTable: 'projects',
+        constraintName: 'help_sites_linked_project_id_fkey',
+        addSql:
+          'ALTER TABLE `help_sites` ADD CONSTRAINT `help_sites_linked_project_id_fkey` FOREIGN KEY (`linked_project_id`) REFERENCES `projects`(`id`) ON DELETE SET NULL ON UPDATE CASCADE'
+      },
+      {
+        table: 'help_sites',
+        referencedTable: 'customer_feedback_boards',
+        constraintName: 'help_sites_linked_feedback_board_id_fkey',
+        addSql:
+          'ALTER TABLE `help_sites` ADD CONSTRAINT `help_sites_linked_feedback_board_id_fkey` FOREIGN KEY (`linked_feedback_board_id`) REFERENCES `customer_feedback_boards`(`id`) ON DELETE SET NULL ON UPDATE CASCADE'
+      },
+      {
+        table: 'help_sites',
+        referencedTable: 'users',
+        constraintName: 'help_sites_created_by_id_fkey',
+        addSql:
+          'ALTER TABLE `help_sites` ADD CONSTRAINT `help_sites_created_by_id_fkey` FOREIGN KEY (`created_by_id`) REFERENCES `users`(`id`) ON DELETE SET NULL ON UPDATE CASCADE'
+      },
+      {
+        table: 'help_releases',
+        referencedTable: 'help_sites',
+        constraintName: 'help_releases_site_id_fkey',
+        addSql:
+          'ALTER TABLE `help_releases` ADD CONSTRAINT `help_releases_site_id_fkey` FOREIGN KEY (`site_id`) REFERENCES `help_sites`(`id`) ON DELETE CASCADE ON UPDATE CASCADE'
+      },
+      {
+        table: 'help_releases',
+        referencedTable: 'users',
+        constraintName: 'help_releases_created_by_id_fkey',
+        addSql:
+          'ALTER TABLE `help_releases` ADD CONSTRAINT `help_releases_created_by_id_fkey` FOREIGN KEY (`created_by_id`) REFERENCES `users`(`id`) ON DELETE SET NULL ON UPDATE CASCADE'
+      },
+      {
+        table: 'help_doc_categories',
+        referencedTable: 'help_sites',
+        constraintName: 'help_doc_categories_site_id_fkey',
+        addSql:
+          'ALTER TABLE `help_doc_categories` ADD CONSTRAINT `help_doc_categories_site_id_fkey` FOREIGN KEY (`site_id`) REFERENCES `help_sites`(`id`) ON DELETE CASCADE ON UPDATE CASCADE'
+      },
+      {
+        table: 'help_doc_categories',
+        referencedTable: 'help_doc_categories',
+        constraintName: 'help_doc_categories_parent_id_fkey',
+        addSql:
+          'ALTER TABLE `help_doc_categories` ADD CONSTRAINT `help_doc_categories_parent_id_fkey` FOREIGN KEY (`parent_id`) REFERENCES `help_doc_categories`(`id`) ON DELETE CASCADE ON UPDATE CASCADE'
+      },
+      {
+        table: 'help_docs',
+        referencedTable: 'help_sites',
+        constraintName: 'help_docs_site_id_fkey',
+        addSql:
+          'ALTER TABLE `help_docs` ADD CONSTRAINT `help_docs_site_id_fkey` FOREIGN KEY (`site_id`) REFERENCES `help_sites`(`id`) ON DELETE CASCADE ON UPDATE CASCADE'
+      },
+      {
+        table: 'help_docs',
+        referencedTable: 'help_doc_categories',
+        constraintName: 'help_docs_category_id_fkey',
+        addSql:
+          'ALTER TABLE `help_docs` ADD CONSTRAINT `help_docs_category_id_fkey` FOREIGN KEY (`category_id`) REFERENCES `help_doc_categories`(`id`) ON DELETE CASCADE ON UPDATE CASCADE'
+      },
+      {
+        table: 'help_docs',
+        referencedTable: 'users',
+        constraintName: 'help_docs_created_by_id_fkey',
+        addSql:
+          'ALTER TABLE `help_docs` ADD CONSTRAINT `help_docs_created_by_id_fkey` FOREIGN KEY (`created_by_id`) REFERENCES `users`(`id`) ON DELETE SET NULL ON UPDATE CASCADE'
+      },
+      {
+        table: 'help_docs',
+        referencedTable: 'users',
+        constraintName: 'help_docs_updated_by_id_fkey',
+        addSql:
+          'ALTER TABLE `help_docs` ADD CONSTRAINT `help_docs_updated_by_id_fkey` FOREIGN KEY (`updated_by_id`) REFERENCES `users`(`id`) ON DELETE SET NULL ON UPDATE CASCADE'
+      },
+      {
+        table: 'help_export_jobs',
+        referencedTable: 'help_sites',
+        constraintName: 'help_export_jobs_site_id_fkey',
+        addSql:
+          'ALTER TABLE `help_export_jobs` ADD CONSTRAINT `help_export_jobs_site_id_fkey` FOREIGN KEY (`site_id`) REFERENCES `help_sites`(`id`) ON DELETE CASCADE ON UPDATE CASCADE'
+      }
+    ]
+  },
+  {
+    id: '20261216_015_demo_portal_tables',
+    description: '新增产品演示门户三张业务表（demo_portal_products / demo_portal_health_logs / demo_portal_audit_logs）',
+    tables: [
+      {
+        name: 'demo_portal_products',
+        createSql: `
+CREATE TABLE IF NOT EXISTS \`demo_portal_products\` (
+  \`id\` INTEGER NOT NULL AUTO_INCREMENT,
+  \`code\` VARCHAR(32) NOT NULL,
+  \`theme\` VARCHAR(16) NOT NULL DEFAULT 'light',
+  \`index_label\` VARCHAR(64) NOT NULL DEFAULT '',
+  \`audience\` VARCHAR(128) NOT NULL DEFAULT '',
+  \`product_name\` VARCHAR(100) NOT NULL,
+  \`thesis\` VARCHAR(255) NOT NULL DEFAULT '',
+  \`value_points_json\` TEXT NOT NULL,
+  \`pc_url\` VARCHAR(512) NOT NULL,
+  \`pc_entry_url\` VARCHAR(512) NOT NULL,
+  \`sub_links_json\` TEXT NOT NULL,
+  \`tenant_name\` VARCHAR(64) NOT NULL DEFAULT '',
+  \`demo_username\` VARCHAR(64) NOT NULL DEFAULT '',
+  \`demo_password_enc\` VARCHAR(512) NOT NULL DEFAULT '',
+  \`miniapp_name\` VARCHAR(100) NOT NULL DEFAULT '',
+  \`miniapp_desc\` VARCHAR(255) NOT NULL DEFAULT '',
+  \`miniapp_qr_url\` VARCHAR(512) NOT NULL DEFAULT '',
+  \`sort_order\` INTEGER NOT NULL DEFAULT 0,
+  \`is_enabled\` BOOLEAN NOT NULL DEFAULT true,
+  \`created_at\` DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+  \`updated_at\` DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+
+  UNIQUE INDEX \`demo_portal_products_code_key\`(\`code\`),
+  INDEX \`demo_portal_products_is_enabled_sort_order_idx\`(\`is_enabled\`, \`sort_order\`),
+  PRIMARY KEY (\`id\`)
+) DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
+        `.trim(),
+        columns: [
+          { name: 'id', definitionSql: 'INTEGER NOT NULL AUTO_INCREMENT' },
+          { name: 'code', definitionSql: "VARCHAR(32) NOT NULL DEFAULT ''" },
+          { name: 'theme', definitionSql: "VARCHAR(16) NOT NULL DEFAULT 'light'" },
+          { name: 'index_label', definitionSql: "VARCHAR(64) NOT NULL DEFAULT ''" },
+          { name: 'audience', definitionSql: "VARCHAR(128) NOT NULL DEFAULT ''" },
+          { name: 'product_name', definitionSql: "VARCHAR(100) NOT NULL DEFAULT ''" },
+          { name: 'thesis', definitionSql: "VARCHAR(255) NOT NULL DEFAULT ''" },
+          { name: 'value_points_json', definitionSql: 'TEXT NOT NULL' },
+          { name: 'pc_url', definitionSql: "VARCHAR(512) NOT NULL DEFAULT ''" },
+          { name: 'pc_entry_url', definitionSql: "VARCHAR(512) NOT NULL DEFAULT ''" },
+          { name: 'sub_links_json', definitionSql: 'TEXT NOT NULL' },
+          { name: 'tenant_name', definitionSql: "VARCHAR(64) NOT NULL DEFAULT ''" },
+          { name: 'demo_username', definitionSql: "VARCHAR(64) NOT NULL DEFAULT ''" },
+          { name: 'demo_password_enc', definitionSql: "VARCHAR(512) NOT NULL DEFAULT ''" },
+          { name: 'miniapp_name', definitionSql: "VARCHAR(100) NOT NULL DEFAULT ''" },
+          { name: 'miniapp_desc', definitionSql: "VARCHAR(255) NOT NULL DEFAULT ''" },
+          { name: 'miniapp_qr_url', definitionSql: "VARCHAR(512) NOT NULL DEFAULT ''" },
+          { name: 'sort_order', definitionSql: 'INTEGER NOT NULL DEFAULT 0' },
+          { name: 'is_enabled', definitionSql: 'BOOLEAN NOT NULL DEFAULT true' },
+          { name: 'created_at', definitionSql: 'DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3)' },
+          { name: 'updated_at', definitionSql: 'DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3)' }
+        ]
+      },
+      {
+        name: 'demo_portal_health_logs',
+        createSql: `
+CREATE TABLE IF NOT EXISTS \`demo_portal_health_logs\` (
+  \`id\` INTEGER NOT NULL AUTO_INCREMENT,
+  \`product_code\` VARCHAR(32) NOT NULL,
+  \`target_url\` VARCHAR(512) NOT NULL,
+  \`http_status\` INTEGER NOT NULL DEFAULT 0,
+  \`latency_ms\` INTEGER NOT NULL DEFAULT 0,
+  \`is_healthy\` BOOLEAN NOT NULL DEFAULT true,
+  \`error_msg\` VARCHAR(255) NOT NULL DEFAULT '',
+  \`checked_at\` DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+
+  INDEX \`demo_portal_health_logs_product_code_checked_at_idx\`(\`product_code\`, \`checked_at\`),
+  INDEX \`demo_portal_health_logs_checked_at_idx\`(\`checked_at\`),
+  PRIMARY KEY (\`id\`)
+) DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
+        `.trim(),
+        columns: [
+          { name: 'id', definitionSql: 'INTEGER NOT NULL AUTO_INCREMENT' },
+          { name: 'product_code', definitionSql: "VARCHAR(32) NOT NULL DEFAULT ''" },
+          { name: 'target_url', definitionSql: "VARCHAR(512) NOT NULL DEFAULT ''" },
+          { name: 'http_status', definitionSql: 'INTEGER NOT NULL DEFAULT 0' },
+          { name: 'latency_ms', definitionSql: 'INTEGER NOT NULL DEFAULT 0' },
+          { name: 'is_healthy', definitionSql: 'BOOLEAN NOT NULL DEFAULT true' },
+          { name: 'error_msg', definitionSql: "VARCHAR(255) NOT NULL DEFAULT ''" },
+          { name: 'checked_at', definitionSql: 'DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3)' }
+        ]
+      },
+      {
+        name: 'demo_portal_audit_logs',
+        createSql: `
+CREATE TABLE IF NOT EXISTS \`demo_portal_audit_logs\` (
+  \`id\` INTEGER NOT NULL AUTO_INCREMENT,
+  \`action\` VARCHAR(32) NOT NULL,
+  \`client_ip\` VARCHAR(64) NOT NULL DEFAULT '',
+  \`user_agent\` VARCHAR(255) NOT NULL DEFAULT '',
+  \`detail\` VARCHAR(255) NOT NULL DEFAULT '',
+  \`created_at\` DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+
+  INDEX \`demo_portal_audit_logs_action_created_at_idx\`(\`action\`, \`created_at\`),
+  INDEX \`demo_portal_audit_logs_created_at_idx\`(\`created_at\`),
+  PRIMARY KEY (\`id\`)
+) DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
+        `.trim(),
+        columns: [
+          { name: 'id', definitionSql: 'INTEGER NOT NULL AUTO_INCREMENT' },
+          { name: 'action', definitionSql: "VARCHAR(32) NOT NULL DEFAULT ''" },
+          { name: 'client_ip', definitionSql: "VARCHAR(64) NOT NULL DEFAULT ''" },
+          { name: 'user_agent', definitionSql: "VARCHAR(255) NOT NULL DEFAULT ''" },
+          { name: 'detail', definitionSql: "VARCHAR(255) NOT NULL DEFAULT ''" },
+          { name: 'created_at', definitionSql: 'DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3)' }
+        ]
+      }
+    ]
+  },
+  {
+    id: '20261216_016_app_release_tables',
+    description: '新增应用版本热更新两张业务表（app_release_applications / app_release_packages）',
+    tables: [
+      {
+        name: 'app_release_applications',
+        createSql: `
+CREATE TABLE IF NOT EXISTS \`app_release_applications\` (
+  \`id\` INTEGER NOT NULL AUTO_INCREMENT,
+  \`app_key\` VARCHAR(64) NOT NULL,
+  \`name\` VARCHAR(100) NOT NULL,
+  \`description\` VARCHAR(500) NOT NULL DEFAULT '',
+  \`project_id\` INTEGER NULL,
+  \`status\` ENUM('ACTIVE', 'DISABLED') NOT NULL DEFAULT 'ACTIVE',
+  \`remark\` TEXT NULL,
+  \`created_by_id\` INTEGER NULL,
+  \`created_at\` DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+  \`updated_at\` DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+
+  UNIQUE INDEX \`app_release_applications_app_key_key\`(\`app_key\`),
+  INDEX \`app_release_applications_status_idx\`(\`status\`),
+  INDEX \`app_release_applications_project_id_idx\`(\`project_id\`),
+  PRIMARY KEY (\`id\`)
+) DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
+        `.trim(),
+        columns: [
+          { name: 'id', definitionSql: 'INTEGER NOT NULL AUTO_INCREMENT' },
+          { name: 'app_key', definitionSql: "VARCHAR(64) NOT NULL DEFAULT ''" },
+          { name: 'name', definitionSql: "VARCHAR(100) NOT NULL DEFAULT ''" },
+          { name: 'description', definitionSql: "VARCHAR(500) NOT NULL DEFAULT ''" },
+          { name: 'project_id', definitionSql: 'INTEGER NULL' },
+          { name: 'status', definitionSql: "ENUM('ACTIVE', 'DISABLED') NOT NULL DEFAULT 'ACTIVE'" },
+          { name: 'remark', definitionSql: 'TEXT NULL' },
+          { name: 'created_by_id', definitionSql: 'INTEGER NULL' },
+          { name: 'created_at', definitionSql: 'DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3)' },
+          { name: 'updated_at', definitionSql: 'DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3)' }
+        ]
+      },
+      {
+        name: 'app_release_packages',
+        createSql: `
+CREATE TABLE IF NOT EXISTS \`app_release_packages\` (
+  \`id\` INTEGER NOT NULL AUTO_INCREMENT,
+  \`app_id\` INTEGER NOT NULL,
+  \`platform\` ENUM('ALL', 'ANDROID', 'IOS', 'HARMONY') NOT NULL DEFAULT 'ALL',
+  \`package_type\` ENUM('WGT', 'APK', 'IPA', 'HAP') NOT NULL DEFAULT 'WGT',
+  \`channel\` VARCHAR(32) NOT NULL DEFAULT 'prod',
+  \`version_name\` VARCHAR(64) NOT NULL,
+  \`version_code\` INTEGER NOT NULL,
+  \`min_native_version_code\` INTEGER NULL,
+  \`download_url\` VARCHAR(1024) NOT NULL,
+  \`file_key\` VARCHAR(512) NULL,
+  \`file_name\` VARCHAR(255) NULL,
+  \`file_size\` INTEGER NOT NULL DEFAULT 0,
+  \`checksum_sha256\` VARCHAR(64) NULL,
+  \`checksum_md5\` VARCHAR(32) NULL,
+  \`force_update\` BOOLEAN NOT NULL DEFAULT false,
+  \`silent_update\` BOOLEAN NOT NULL DEFAULT false,
+  \`rollout_percent\` INTEGER NOT NULL DEFAULT 100,
+  \`whitelist_devices_json\` TEXT NOT NULL,
+  \`release_notes\` TEXT NOT NULL,
+  \`status\` ENUM('DRAFT', 'PUBLISHED', 'ROLLED_BACK', 'ARCHIVED') NOT NULL DEFAULT 'DRAFT',
+  \`download_count\` INTEGER NOT NULL DEFAULT 0,
+  \`published_at\` DATETIME(3) NULL,
+  \`published_by_id\` INTEGER NULL,
+  \`created_by_id\` INTEGER NULL,
+  \`created_at\` DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+  \`updated_at\` DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+
+  UNIQUE INDEX \`app_release_packages_app_id_platform_package_type_channel_ve_key\`(\`app_id\`, \`platform\`, \`package_type\`, \`channel\`, \`version_code\`),
+  INDEX \`app_release_packages_app_id_status_platform_channel_idx\`(\`app_id\`, \`status\`, \`platform\`, \`channel\`),
+  INDEX \`app_release_packages_app_id_version_code_idx\`(\`app_id\`, \`version_code\`),
+  PRIMARY KEY (\`id\`)
+) DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
+        `.trim(),
+        columns: [
+          { name: 'id', definitionSql: 'INTEGER NOT NULL AUTO_INCREMENT' },
+          { name: 'app_id', definitionSql: 'INTEGER NOT NULL DEFAULT 0' },
+          { name: 'platform', definitionSql: "ENUM('ALL', 'ANDROID', 'IOS', 'HARMONY') NOT NULL DEFAULT 'ALL'" },
+          { name: 'package_type', definitionSql: "ENUM('WGT', 'APK', 'IPA', 'HAP') NOT NULL DEFAULT 'WGT'" },
+          { name: 'channel', definitionSql: "VARCHAR(32) NOT NULL DEFAULT 'prod'" },
+          { name: 'version_name', definitionSql: "VARCHAR(64) NOT NULL DEFAULT ''" },
+          { name: 'version_code', definitionSql: 'INTEGER NOT NULL DEFAULT 1' },
+          { name: 'min_native_version_code', definitionSql: 'INTEGER NULL' },
+          { name: 'download_url', definitionSql: "VARCHAR(1024) NOT NULL DEFAULT ''" },
+          { name: 'file_key', definitionSql: 'VARCHAR(512) NULL' },
+          { name: 'file_name', definitionSql: 'VARCHAR(255) NULL' },
+          { name: 'file_size', definitionSql: 'INTEGER NOT NULL DEFAULT 0' },
+          { name: 'checksum_sha256', definitionSql: 'VARCHAR(64) NULL' },
+          { name: 'checksum_md5', definitionSql: 'VARCHAR(32) NULL' },
+          { name: 'force_update', definitionSql: 'BOOLEAN NOT NULL DEFAULT false' },
+          { name: 'silent_update', definitionSql: 'BOOLEAN NOT NULL DEFAULT false' },
+          { name: 'rollout_percent', definitionSql: 'INTEGER NOT NULL DEFAULT 100' },
+          { name: 'whitelist_devices_json', definitionSql: 'TEXT NOT NULL' },
+          { name: 'release_notes', definitionSql: 'TEXT NOT NULL' },
+          { name: 'status', definitionSql: "ENUM('DRAFT', 'PUBLISHED', 'ROLLED_BACK', 'ARCHIVED') NOT NULL DEFAULT 'DRAFT'" },
+          { name: 'download_count', definitionSql: 'INTEGER NOT NULL DEFAULT 0' },
+          { name: 'published_at', definitionSql: 'DATETIME(3) NULL' },
+          { name: 'published_by_id', definitionSql: 'INTEGER NULL' },
+          { name: 'created_by_id', definitionSql: 'INTEGER NULL' },
+          { name: 'created_at', definitionSql: 'DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3)' },
+          { name: 'updated_at', definitionSql: 'DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3)' }
+        ]
+      }
+    ],
+    foreignKeys: [
+      {
+        table: 'app_release_applications',
+        referencedTable: 'projects',
+        constraintName: 'app_release_applications_project_id_fkey',
+        addSql:
+          'ALTER TABLE `app_release_applications` ADD CONSTRAINT `app_release_applications_project_id_fkey` FOREIGN KEY (`project_id`) REFERENCES `projects`(`id`) ON DELETE SET NULL ON UPDATE CASCADE'
+      },
+      {
+        table: 'app_release_applications',
+        referencedTable: 'users',
+        constraintName: 'app_release_applications_created_by_id_fkey',
+        addSql:
+          'ALTER TABLE `app_release_applications` ADD CONSTRAINT `app_release_applications_created_by_id_fkey` FOREIGN KEY (`created_by_id`) REFERENCES `users`(`id`) ON DELETE SET NULL ON UPDATE CASCADE'
+      },
+      {
+        table: 'app_release_packages',
+        referencedTable: 'app_release_applications',
+        constraintName: 'app_release_packages_app_id_fkey',
+        addSql:
+          'ALTER TABLE `app_release_packages` ADD CONSTRAINT `app_release_packages_app_id_fkey` FOREIGN KEY (`app_id`) REFERENCES `app_release_applications`(`id`) ON DELETE CASCADE ON UPDATE CASCADE'
+      },
+      {
+        table: 'app_release_packages',
+        referencedTable: 'users',
+        constraintName: 'app_release_packages_published_by_id_fkey',
+        addSql:
+          'ALTER TABLE `app_release_packages` ADD CONSTRAINT `app_release_packages_published_by_id_fkey` FOREIGN KEY (`published_by_id`) REFERENCES `users`(`id`) ON DELETE SET NULL ON UPDATE CASCADE'
+      },
+      {
+        table: 'app_release_packages',
+        referencedTable: 'users',
+        constraintName: 'app_release_packages_created_by_id_fkey',
+        addSql:
+          'ALTER TABLE `app_release_packages` ADD CONSTRAINT `app_release_packages_created_by_id_fkey` FOREIGN KEY (`created_by_id`) REFERENCES `users`(`id`) ON DELETE SET NULL ON UPDATE CASCADE'
+      }
+    ]
+  },
+  {
+    id: '20261216_017_app_release_legacy_compat',
+    description: '扩展应用版本热更新表以兼容旧版 UniApp AppID、应用包名及应用市场（STORE）更新类型',
+    columns: [
+      {
+        table: 'app_release_applications',
+        column: 'uni_app_id',
+        definitionSql: 'VARCHAR(64) NULL AFTER `app_key`'
+      },
+      {
+        table: 'app_release_applications',
+        column: 'package_name',
+        definitionSql: 'VARCHAR(128) NULL AFTER `uni_app_id`'
+      }
+    ],
+    columnModifications: [
+      {
+        table: 'app_release_packages',
+        column: 'package_type',
+        requiredTypeToken: "'STORE'",
+        modifySql:
+          "ALTER TABLE `app_release_packages` MODIFY COLUMN `package_type` ENUM('WGT', 'APK', 'IPA', 'HAP', 'STORE') NOT NULL DEFAULT 'WGT'"
+      }
+    ],
+    indexes: [
+      {
+        table: 'app_release_applications',
+        indexName: 'app_release_applications_uni_app_id_key',
+        createSql:
+          'CREATE UNIQUE INDEX `app_release_applications_uni_app_id_key` ON `app_release_applications`(`uni_app_id`)'
+      }
+    ]
+  },
+  {
+    id: '20261217_018_app_release_package_disabled_status',
+    description: '为应用版本包状态新增 DISABLED（已停用）枚举值',
+    columnModifications: [
+      {
+        table: 'app_release_packages',
+        column: 'status',
+        requiredTypeToken: "'DISABLED'",
+        modifySql:
+          "ALTER TABLE `app_release_packages` MODIFY COLUMN `status` ENUM('DRAFT', 'PUBLISHED', 'DISABLED', 'ROLLED_BACK', 'ARCHIVED') NOT NULL DEFAULT 'DRAFT'"
       }
     ]
   }

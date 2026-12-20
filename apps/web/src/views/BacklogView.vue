@@ -7,6 +7,7 @@ import {
   WORK_ITEM_PRIORITY_LIST,
   WORK_ITEM_STATUS_LIST,
   WORK_ITEM_TYPE_LIST,
+  type ReturnWorkItemsToFeedbackResult,
   type WorkItemDTO,
   type WorkItemPriority,
   type WorkItemStatus,
@@ -226,6 +227,19 @@ function handleItemCreated(created: WorkItemDTO) {
 function handleItemDeleted(ids: number[]) {
   const set = new Set(ids)
   items.value = items.value.filter((i) => !set.has(i.id))
+}
+
+function handleItemReturnedToFeedback(result: ReturnWorkItemsToFeedbackResult) {
+  if (result.deletedWorkItemIds.length > 0) {
+    const set = new Set(result.deletedWorkItemIds)
+    items.value = items.value.filter((i) => !set.has(i.id))
+    if (activeItem.value && set.has(activeItem.value.id)) {
+      activeItem.value = null
+    }
+  }
+  if (result.unlinkedWorkItemIds.length > 0) {
+    void loadItems()
+  }
 }
 
 async function handleImported() {
@@ -470,6 +484,7 @@ function clearFilters() {
       :item="activeItem"
       :readonly="!auth.canAny(['work_item:write', 'work_item:manage_all'])"
       @updated="handleItemUpdated"
+      @returned-to-feedback="handleItemReturnedToFeedback"
     />
     <ExcelImportModal v-model="importVisible" @imported="handleImported" />
     <ReportExportModal

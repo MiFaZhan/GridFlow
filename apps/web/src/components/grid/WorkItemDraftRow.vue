@@ -1,13 +1,20 @@
 <script setup lang="ts">
-import { computed, nextTick, onMounted, ref } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
-import { Check, Close, Loading, Picture, Plus } from '@element-plus/icons-vue'
+import { Check, Close, Loading, Paperclip, Picture, Plus } from '@element-plus/icons-vue'
 import {
-  composeTextWithImages,
-  parseEmbeddedImages,
+  ATTACHMENT_ACCEPT_ATTR,
+  composeRichContent,
+  extractFileExt,
+  getAttachmentKindMeta,
+  IMAGE_ACCEPT_ATTR,
+  isAllowedAttachmentFile,
+  MAX_ATTACHMENT_BYTES,
+  parseRichContent,
   WORK_ITEM_PRIORITY_LIST,
   WORK_ITEM_STATUS_LIST,
   WORK_ITEM_TYPE_LIST,
+  type EmbeddedAttachment,
   type EmbeddedImage,
   type WorkItemPriority,
   type WorkItemStatus,
@@ -16,8 +23,11 @@ import {
 import { storageApi } from '@/api'
 import { useAuthStore } from '@/stores/auth'
 import { useWorkspaceStore } from '@/stores/workspace'
+import { openAttachmentPreview } from '@/composables/useAttachmentPreview'
+import { DraftUploadSessionGuard } from '@/utils/upload-session'
 
 export interface DraftModel {
+  _draftId?: number
   projectId: number
   moduleName: string
   type: WorkItemType
@@ -31,6 +41,7 @@ export interface DraftModel {
 
 const props = defineProps<{
   draft: DraftModel
+  draftToken: number
   showSprintColumn: boolean
   saving: boolean
   colSpan: number
@@ -39,15 +50,63 @@ const props = defineProps<{
 const emit = defineEmits<{
   (e: 'submit', keepOpen: boolean): void
   (e: 'cancel'): void
+  (e: 'uploading-change', uploading: boolean): void
 }>()
 
 const auth = useAuthStore()
 const workspace = useWorkspaceStore()
 const rowRef = ref<HTMLTableRowElement | null>(null)
 const descInputRef = ref<HTMLInputElement | null>(null)
-const descFileRef = ref<HTMLInputElement | null>(null)
-const remarkFileRef = ref<HTMLInputElement | null>(null)
-const uploadingField = ref<'description' | 'remark' | null>(null)
+const descImageRef = ref<HTMLInputElement | null>(null)
+const descAttachRef = ref<HTMLInputElement | null>(null)
+const remarkImageRef = ref<HTMLInputElement | null>(null)
+const remarkAttachRef = ref<HTMLInputElement | null>(null)
+type DraftRichField = 'description' | 'remark'
+const uploadGuard = new DraftUploadSessionGuard<DraftRichField>(['description', 'remark'], props.draftToken)
+const uploadingCounts = reactive<Record<DraftRichField, number>>({
+  description: 0,
+  remark: 0
+})
+const dragOverField = ref<DraftRichField | null>(null)
+const isAnyUploading = computed(() => uploadingCounts.description > 0 || uploadingCounts.remark > 0)
+let isUnmounted = false
+
+function syncUploadingCounts() {
+  uploadingCounts.description = uploadGuard.isFieldUploading('description') ? 1 : 0
+  uploadingCounts.remark = uploadGuard.isFieldUploading('remark') ? 1 : 0
+  emit('uploading-change', uploadingCounts.description > 0 || uploadingCounts.remark > 0)
+}
+
+function invalidateUploadSession(nextToken?: number) {
+  if (typeof nextToken === 'number' && nextToken !== uploadGuard.getToken()) {
+    uploadGuard.syncToken(nextToken)
+  } else {
+    uploadGuard.advance()
+  }
+  uploadingCounts.description = 0
+  uploadingCounts.remark = 0
+  dragOverField.value = null
+  emit('uploading-change', false)
+}
+
+watch(
+  () => props.draftToken,
+  (nextToken) => {
+    invalidateUploadSession(nextToken)
+  }
+)
+
+watch(
+  () => props.draft,
+  () => {
+    invalidateUploadSession()
+  }
+)
+
+onBeforeUnmount(() => {
+  isUnmounted = true
+  invalidateUploadSession()
+})
 
 const canManageAll = computed(() => auth.can('work_item:manage_all'))
 const assignableUsers = computed(() =>
@@ -57,61 +116,147 @@ const assignableSprints = computed(() =>
   canManageAll.value ? workspace.sprints : workspace.sprints.filter((s) => s.status !== 'CLOSED')
 )
 
-const descParsed = computed(() => parseEmbeddedImages(props.draft.description))
-const remarkParsed = computed(() => parseEmbeddedImages(props.draft.remark))
+const descParsed = computed(() => parseRichContent(props.draft.description))
+const remarkParsed = computed(() => parseRichContent(props.draft.remark))
 
 const descText = computed({
   get: () => descParsed.value.text,
   set: (v: string) => {
-    props.draft.description = composeTextWithImages(v, descParsed.value.images)
+    props.draft.description = composeRichContent(
+      v,
+      descParsed.value.images,
+      descParsed.value.attachments
+    )
   }
 })
 
 const remarkText = computed({
   get: () => remarkParsed.value.text,
   set: (v: string) => {
-    props.draft.remark = composeTextWithImages(v, remarkParsed.value.images)
+    props.draft.remark = composeRichContent(
+      v,
+      remarkParsed.value.images,
+      remarkParsed.value.attachments
+    )
   }
 })
 
-function updateFieldImages(field: 'description' | 'remark', nextImages: EmbeddedImage[]) {
+function updateFieldMedia(
+  field: 'description' | 'remark',
+  nextImages: EmbeddedImage[],
+  nextAttachments: EmbeddedAttachment[]
+) {
   const currentText = field === 'description' ? descParsed.value.text : remarkParsed.value.text
-  props.draft[field] = composeTextWithImages(currentText, nextImages)
+  props.draft[field] = composeRichContent(currentText, nextImages, nextAttachments)
 }
 
 function removeFieldImage(field: 'description' | 'remark', idx: number) {
-  const list = field === 'description' ? descParsed.value.images : remarkParsed.value.images
-  updateFieldImages(
+  const cur = field === 'description' ? descParsed.value : remarkParsed.value
+  updateFieldMedia(
     field,
-    list.filter((_, i) => i !== idx)
+    cur.images.filter((_, i) => i !== idx),
+    cur.attachments
   )
 }
 
-async function uploadFieldFiles(field: 'description' | 'remark', files: File[]) {
-  const imageFiles = files.filter((f) => f.type.startsWith('image/'))
-  if (imageFiles.length === 0) return
+function removeFieldAttachment(field: 'description' | 'remark', idx: number) {
+  const cur = field === 'description' ? descParsed.value : remarkParsed.value
+  updateFieldMedia(
+    field,
+    cur.images,
+    cur.attachments.filter((_, i) => i !== idx)
+  )
+}
 
-  uploadingField.value = field
-  let nextImages = [...(field === 'description' ? descParsed.value.images : remarkParsed.value.images)]
-  let okCount = 0
+async function uploadFieldMixedFiles(field: DraftRichField, files: File[]) {
+  if (files.length === 0) return
+
+  const imageFiles: File[] = []
+  const docFiles: File[] = []
+  const rejectedNames: string[] = []
+  const oversizedNames: string[] = []
+
+  for (const file of files) {
+    if (file.type.startsWith('image/')) {
+      imageFiles.push(file)
+    } else if (!isAllowedAttachmentFile(file.name)) {
+      rejectedNames.push(file.name || '未知文件')
+    } else if (file.size > MAX_ATTACHMENT_BYTES) {
+      oversizedNames.push(file.name)
+    } else {
+      docFiles.push(file)
+    }
+  }
+
+  if (rejectedNames.length > 0) {
+    ElMessage.warning(
+      `不支持的文件类型（${rejectedNames.slice(0, 2).join('、')}），支持截图及 Word/PDF/MD/TXT/Excel/PPT/ZIP`
+    )
+  }
+  if (oversizedNames.length > 0) {
+    ElMessage.warning(`以下附件超过 20MB 上限：${oversizedNames.slice(0, 2).join('、')}`)
+  }
+  if (imageFiles.length === 0 && docFiles.length === 0) return
+
+  const draftRef = props.draft
+  const uploadCtx = uploadGuard.beginUpload(field)
+  const isSessionCurrent = () =>
+    !isUnmounted && uploadGuard.isCurrent(uploadCtx) && props.draft === draftRef
+
+  syncUploadingCounts()
+  let imgOk = 0
+  let fileOk = 0
 
   try {
     for (const file of imageFiles) {
+      if (!isSessionCurrent()) break
       try {
         const uploaded = await storageApi.uploadImage(file)
+        if (!isSessionCurrent()) break
+        const cur = field === 'description' ? descParsed.value : remarkParsed.value
         const alt = file.name ? file.name.replace(/\.[^.]+$/, '') : '截图'
-        nextImages = [...nextImages, { alt, url: uploaded.url }]
-        updateFieldImages(field, nextImages)
-        okCount++
+        updateFieldMedia(field, [...cur.images, { alt, url: uploaded.url }], cur.attachments)
+        imgOk++
       } catch {
         // interceptor shows error toast
       }
     }
-    if (okCount > 0) {
-      ElMessage.success(okCount > 1 ? `已上传 ${okCount} 张截图` : '截图已上传')
+
+    for (const file of docFiles) {
+      if (!isSessionCurrent()) break
+      try {
+        const uploaded = await storageApi.uploadFile(file)
+        if (!isSessionCurrent()) break
+        const cur = field === 'description' ? descParsed.value : remarkParsed.value
+        updateFieldMedia(field, cur.images, [
+          ...cur.attachments,
+          {
+            name: uploaded.name || file.name,
+            url: uploaded.url,
+            ext: uploaded.ext || extractFileExt(uploaded.name || file.name),
+            size: uploaded.size || file.size
+          }
+        ])
+        fileOk++
+      } catch {
+        // interceptor shows error toast
+      }
+    }
+
+    if (isSessionCurrent()) {
+      if (imgOk > 0 && fileOk > 0) {
+        ElMessage.success(`已上传 ${imgOk} 张截图、${fileOk} 个附件`)
+      } else if (imgOk > 0) {
+        ElMessage.success(imgOk > 1 ? `已上传 ${imgOk} 张截图` : '截图已上传')
+      } else if (fileOk > 0) {
+        ElMessage.success(fileOk > 1 ? `已上传 ${fileOk} 个附件` : '附件已上传')
+      }
     }
   } finally {
-    uploadingField.value = null
+    uploadGuard.endUpload(uploadCtx)
+    if (!isUnmounted && props.draft === draftRef) {
+      syncUploadingCounts()
+    }
   }
 }
 
@@ -120,14 +265,24 @@ function handlePaste(event: ClipboardEvent, field: 'description' | 'remark') {
   if (!items) return
   const files: File[] = []
   for (const item of Array.from(items)) {
-    if (item.kind === 'file' && item.type.startsWith('image/')) {
+    if (item.kind === 'file') {
       const f = item.getAsFile()
-      if (f) files.push(f)
+      if (f && (f.type.startsWith('image/') || isAllowedAttachmentFile(f.name))) {
+        files.push(f)
+      }
     }
   }
   if (files.length > 0) {
     event.preventDefault()
-    void uploadFieldFiles(field, files)
+    void uploadFieldMixedFiles(field, files)
+  }
+}
+
+function handleDrop(event: DragEvent, field: 'description' | 'remark') {
+  dragOverField.value = null
+  const files = Array.from(event.dataTransfer?.files ?? [])
+  if (files.length > 0) {
+    void uploadFieldMixedFiles(field, files)
   }
 }
 
@@ -136,8 +291,17 @@ function onFileChange(event: Event, field: 'description' | 'remark') {
   const files = Array.from(input.files ?? [])
   input.value = ''
   if (files.length > 0) {
-    void uploadFieldFiles(field, files)
+    void uploadFieldMixedFiles(field, files)
   }
+}
+
+function requestSubmit(keepOpen: boolean) {
+  if (props.saving) return
+  if (!uploadGuard.canSubmit()) {
+    ElMessage.warning('附件仍在上传中，请稍候完成后再保存')
+    return
+  }
+  emit('submit', keepOpen)
 }
 
 function handleKeydown(event: KeyboardEvent) {
@@ -150,7 +314,7 @@ function handleKeydown(event: KeyboardEvent) {
   if (event.key === 'Enter') {
     event.preventDefault()
     const keepOpen = event.metaKey || event.ctrlKey || event.shiftKey
-    emit('submit', keepOpen)
+    requestSubmit(keepOpen)
   }
 }
 
@@ -164,7 +328,10 @@ onMounted(() => {
   focusAndScroll()
 })
 
-defineExpose({ focusAndScroll })
+defineExpose({
+  focusAndScroll,
+  isUploading: () => uploadGuard.isUploading()
+})
 </script>
 
 <template>
@@ -216,32 +383,57 @@ defineExpose({ focusAndScroll })
       </select>
     </td>
 
-    <!-- Description + Paste/Upload Screenshots -->
+    <!-- Description + Paste/Upload Screenshots & Attachments -->
     <td class="pm-grid-cell">
-      <div class="draft-rich-cell">
+      <div
+        class="draft-rich-cell"
+        :class="{ 'is-drag-over': dragOverField === 'description' }"
+        @dragover.prevent="dragOverField = 'description'"
+        @dragleave.self="dragOverField = null"
+        @drop.prevent="handleDrop($event, 'description')"
+      >
         <div class="draft-input-wrap">
           <input
             ref="descInputRef"
             v-model="descText"
-            class="draft-input draft-desc-input has-img-btn"
-            placeholder="输入需求描述（支持直接 ⌘/Ctrl+V 粘贴截图）"
+            class="draft-input draft-desc-input has-dual-btn"
+            placeholder="输入需求描述（支持粘贴截图 / 拖入附件）"
             @keydown="handleKeydown"
             @paste="handlePaste($event, 'description')"
           />
-          <button
-            type="button"
-            class="draft-img-btn"
-            :disabled="uploadingField === 'description'"
-            title="上传描述截图（也支持直接粘贴）"
-            @click="descFileRef?.click()"
-          >
-            <el-icon v-if="uploadingField === 'description'" :size="13" class="is-loading"><Loading /></el-icon>
-            <el-icon v-else :size="13"><Picture /></el-icon>
-          </button>
+          <div class="draft-inline-btns">
+            <button
+              type="button"
+              class="draft-img-btn"
+              :disabled="uploadingCounts.description > 0"
+              title="上传描述截图（支持直接粘贴）"
+              @click="descImageRef?.click()"
+            >
+              <el-icon v-if="uploadingCounts.description > 0" :size="13" class="is-loading"><Loading /></el-icon>
+              <el-icon v-else :size="13"><Picture /></el-icon>
+            </button>
+            <button
+              type="button"
+              class="draft-img-btn"
+              :disabled="uploadingCounts.description > 0"
+              title="上传文档附件（Word / PDF / MD 等）"
+              @click="descAttachRef?.click()"
+            >
+              <el-icon :size="13"><Paperclip /></el-icon>
+            </button>
+          </div>
           <input
-            ref="descFileRef"
+            ref="descImageRef"
             type="file"
-            accept="image/png,image/jpeg,image/webp,image/gif,image/bmp"
+            :accept="IMAGE_ACCEPT_ATTR"
+            multiple
+            class="hidden"
+            @change="onFileChange($event, 'description')"
+          />
+          <input
+            ref="descAttachRef"
+            type="file"
+            :accept="ATTACHMENT_ACCEPT_ATTR"
             multiple
             class="hidden"
             @change="onFileChange($event, 'description')"
@@ -268,6 +460,36 @@ defineExpose({ focusAndScroll })
               <el-icon :size="9"><Close /></el-icon>
             </button>
           </div>
+        </div>
+
+        <div v-if="descParsed.attachments.length > 0" class="draft-files">
+          <span
+            v-for="(att, idx) in descParsed.attachments"
+            :key="`${att.url}-${idx}`"
+            class="draft-file-chip"
+            :title="`点击预览：${att.name}`"
+            @click="openAttachmentPreview(att)"
+          >
+            <span
+              class="draft-file-badge font-mono-code"
+              :style="{
+                color: getAttachmentKindMeta(att.ext).color,
+                backgroundColor: getAttachmentKindMeta(att.ext).bgColor,
+                borderColor: getAttachmentKindMeta(att.ext).borderColor
+              }"
+            >
+              {{ getAttachmentKindMeta(att.ext).badge }}
+            </span>
+            <span class="draft-file-name">{{ att.name }}</span>
+            <button
+              type="button"
+              class="draft-file-del"
+              title="移除附件"
+              @click.stop="removeFieldAttachment('description', idx)"
+            >
+              <el-icon :size="9"><Close /></el-icon>
+            </button>
+          </span>
         </div>
       </div>
     </td>
@@ -310,31 +532,56 @@ defineExpose({ focusAndScroll })
       </select>
     </td>
 
-    <!-- Remark + Paste/Upload Screenshots -->
+    <!-- Remark + Paste/Upload Screenshots & Attachments -->
     <td class="pm-grid-cell">
-      <div class="draft-rich-cell">
+      <div
+        class="draft-rich-cell"
+        :class="{ 'is-drag-over': dragOverField === 'remark' }"
+        @dragover.prevent="dragOverField = 'remark'"
+        @dragleave.self="dragOverField = null"
+        @drop.prevent="handleDrop($event, 'remark')"
+      >
         <div class="draft-input-wrap">
           <input
             v-model="remarkText"
-            class="draft-input has-img-btn"
-            placeholder="备注 / 粘贴截图"
+            class="draft-input has-dual-btn"
+            placeholder="备注 / 拖入附件"
             @keydown="handleKeydown"
             @paste="handlePaste($event, 'remark')"
           />
-          <button
-            type="button"
-            class="draft-img-btn"
-            :disabled="uploadingField === 'remark'"
-            title="上传备注截图（也支持直接粘贴）"
-            @click="remarkFileRef?.click()"
-          >
-            <el-icon v-if="uploadingField === 'remark'" :size="13" class="is-loading"><Loading /></el-icon>
-            <el-icon v-else :size="13"><Picture /></el-icon>
-          </button>
+          <div class="draft-inline-btns">
+            <button
+              type="button"
+              class="draft-img-btn"
+              :disabled="uploadingCounts.remark > 0"
+              title="上传备注截图（支持直接粘贴）"
+              @click="remarkImageRef?.click()"
+            >
+              <el-icon v-if="uploadingCounts.remark > 0" :size="13" class="is-loading"><Loading /></el-icon>
+              <el-icon v-else :size="13"><Picture /></el-icon>
+            </button>
+            <button
+              type="button"
+              class="draft-img-btn"
+              :disabled="uploadingCounts.remark > 0"
+              title="上传文档附件（Word / PDF / MD 等）"
+              @click="remarkAttachRef?.click()"
+            >
+              <el-icon :size="13"><Paperclip /></el-icon>
+            </button>
+          </div>
           <input
-            ref="remarkFileRef"
+            ref="remarkImageRef"
             type="file"
-            accept="image/png,image/jpeg,image/webp,image/gif,image/bmp"
+            :accept="IMAGE_ACCEPT_ATTR"
+            multiple
+            class="hidden"
+            @change="onFileChange($event, 'remark')"
+          />
+          <input
+            ref="remarkAttachRef"
+            type="file"
+            :accept="ATTACHMENT_ACCEPT_ATTR"
             multiple
             class="hidden"
             @change="onFileChange($event, 'remark')"
@@ -362,6 +609,36 @@ defineExpose({ focusAndScroll })
             </button>
           </div>
         </div>
+
+        <div v-if="remarkParsed.attachments.length > 0" class="draft-files">
+          <span
+            v-for="(att, idx) in remarkParsed.attachments"
+            :key="`${att.url}-${idx}`"
+            class="draft-file-chip"
+            :title="`点击预览：${att.name}`"
+            @click="openAttachmentPreview(att)"
+          >
+            <span
+              class="draft-file-badge font-mono-code"
+              :style="{
+                color: getAttachmentKindMeta(att.ext).color,
+                backgroundColor: getAttachmentKindMeta(att.ext).bgColor,
+                borderColor: getAttachmentKindMeta(att.ext).borderColor
+              }"
+            >
+              {{ getAttachmentKindMeta(att.ext).badge }}
+            </span>
+            <span class="draft-file-name">{{ att.name }}</span>
+            <button
+              type="button"
+              class="draft-file-del"
+              title="移除附件"
+              @click.stop="removeFieldAttachment('remark', idx)"
+            >
+              <el-icon :size="9"><Close /></el-icon>
+            </button>
+          </span>
+        </div>
       </div>
     </td>
 
@@ -381,8 +658,8 @@ defineExpose({ focusAndScroll })
             type="primary"
             :icon="Check"
             :loading="saving"
-            :disabled="uploadingField !== null"
-            @click="emit('submit', false)"
+            :disabled="isAnyUploading"
+            @click="requestSubmit(false)"
           >
             保存
           </el-button>
@@ -392,8 +669,8 @@ defineExpose({ focusAndScroll })
             plain
             :icon="Plus"
             :loading="saving"
-            :disabled="uploadingField !== null"
-            @click="emit('submit', true)"
+            :disabled="isAnyUploading"
+            @click="requestSubmit(true)"
           >
             保存并继续
           </el-button>
@@ -409,7 +686,7 @@ defineExpose({ focusAndScroll })
           <span>保存并继续下一条</span>
           <span class="hint-sep">·</span>
           <kbd class="pm-kbd">⌘/Ctrl + V</kbd>
-          <span>描述/备注直接粘贴截图</span>
+          <span>粘贴截图 / 拖入 Word、PDF、MD 附件</span>
           <span class="hint-sep">·</span>
           <kbd class="pm-kbd">Esc</kbd>
           <span>取消</span>
@@ -457,6 +734,11 @@ defineExpose({ focusAndScroll })
   display: flex;
   flex-direction: column;
   gap: 5px;
+  border-radius: 6px;
+}
+
+.draft-rich-cell.is-drag-over {
+  box-shadow: 0 0 0 2px var(--brand-primary);
 }
 
 .draft-input-wrap {
@@ -479,15 +761,21 @@ defineExpose({ focusAndScroll })
   transition: border-color 120ms var(--ease-out-expo), box-shadow 120ms var(--ease-out-expo);
 }
 
-.draft-input.has-img-btn {
-  padding-right: 28px;
+.draft-input.has-dual-btn {
+  padding-right: 50px;
+}
+
+.draft-inline-btns {
+  position: absolute;
+  right: 3px;
+  top: 50%;
+  transform: translateY(-50%);
+  display: inline-flex;
+  align-items: center;
+  gap: 1px;
 }
 
 .draft-img-btn {
-  position: absolute;
-  right: 4px;
-  top: 50%;
-  transform: translateY(-50%);
   width: 22px;
   height: 22px;
   border: none;
@@ -545,6 +833,69 @@ defineExpose({ focusAndScroll })
 
 .draft-thumb-del:hover {
   background: #dc2626;
+}
+
+.draft-files {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.draft-file-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  max-width: 170px;
+  height: 22px;
+  padding: 0 3px 0 3px;
+  border-radius: 5px;
+  border: 1px solid oklch(0.84 0.04 255);
+  background: #ffffff;
+  font-size: 11px;
+  color: var(--text-primary);
+  cursor: pointer;
+}
+
+.draft-file-chip:hover {
+  border-color: var(--brand-primary);
+}
+
+.draft-file-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 15px;
+  min-width: 18px;
+  padding: 0 3px;
+  border-radius: 3px;
+  border: 1px solid;
+  font-size: 9px;
+  font-weight: 700;
+  flex-shrink: 0;
+}
+
+.draft-file-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.draft-file-del {
+  width: 15px;
+  height: 15px;
+  border: none;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--text-muted);
+  display: inline-grid;
+  place-items: center;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.draft-file-del:hover {
+  background: #fee2e2;
+  color: #dc2626;
 }
 
 .draft-select {

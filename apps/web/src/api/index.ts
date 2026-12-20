@@ -5,6 +5,7 @@ import type {
   HuaweiObsConfigDTO,
   HuaweiObsConfigUpdatePayload,
   HuaweiObsTestResultDTO,
+  LoginConfigDTO,
   LoginLogPagedResponse,
   LoginLogSummaryDTO,
   LoginType,
@@ -12,14 +13,19 @@ import type {
   PermissionCode,
   ProjectCategory,
   ProjectDTO,
+  ReturnWorkItemsToFeedbackResult,
   RoleDTO,
   RoleMemberDTO,
+  SliderCaptchaChallengeDTO,
+  SliderCaptchaVerifyPayload,
+  SliderCaptchaVerifyResultDTO,
   SprintDeleteWorkItemAction,
   SprintDTO,
   SprintPagedResponse,
   SprintStatus,
   StorageObsConfigItemDTO,
   StorageObsConfigUpsertPayload,
+  UploadedFileDTO,
   UploadedImageDTO,
   UserDTO,
   UserEffectivePermissionsDTO,
@@ -30,6 +36,7 @@ import type {
   WorkItemPriority,
   WorkItemStatus,
   WorkItemType,
+  WorkbenchOverviewDTO,
   YunxiaoBindingSummaryDTO,
   YunxiaoBranchDTO,
   YunxiaoChangeRequestDTO,
@@ -52,9 +59,38 @@ import { apiClient } from './client'
 
 // Auth
 export const authApi = {
-  async login(payload: { username: string; password: string }) {
-    const { data } = await apiClient.post<{ token: string; user: UserDTO }>('/auth/login', payload)
+  async loginConfig() {
+    const { data } = await apiClient.get<LoginConfigDTO>('/auth/login-config', {
+      silentError: true
+    })
     return data
+  },
+  async captchaChallenge() {
+    const { data } = await apiClient.post<SliderCaptchaChallengeDTO>(
+      '/auth/captcha/challenge',
+      {},
+      { silentError: true }
+    )
+    return data
+  },
+  async captchaVerify(payload: SliderCaptchaVerifyPayload) {
+    const { data } = await apiClient.post<SliderCaptchaVerifyResultDTO>(
+      '/auth/captcha/verify',
+      payload,
+      { silentError: true }
+    )
+    return data
+  },
+  async login(payload: { username: string; password: string; captchaToken?: string }) {
+    const { data } = await apiClient.post<{ token: string; user: UserDTO }>(
+      '/auth/login',
+      payload,
+      { silentError: true }
+    )
+    return data
+  },
+  async logout() {
+    await apiClient.post('/auth/logout').catch(() => {})
   },
   async me() {
     const { data } = await apiClient.get<{ user: UserDTO }>('/auth/me')
@@ -518,6 +554,13 @@ export const workItemApi = {
     })
     return data
   },
+  async returnToFeedback(ids: number[]) {
+    const { data } = await apiClient.post<ReturnWorkItemsToFeedbackResult>(
+      '/work-items/return-to-feedback',
+      { ids }
+    )
+    return data
+  },
   async logs(id: number) {
     const { data } = await apiClient.get<{
       logs: WorkItemLogDTO[]
@@ -536,6 +579,7 @@ export const workItemApi = {
 
 // Excel & Reports
 export interface ExcelPreviewResponse {
+  importId: string
   fileName: string
   detectedMonth: string
   sprints: Array<{
@@ -583,6 +627,7 @@ export const excelApi = {
     return data
   },
   async commitImport(payload: {
+    importId: string
     conflictStrategy: 'skip' | 'overwrite'
     autoCreateMembers: boolean
     activeSprintKey?: string | null
@@ -604,7 +649,6 @@ export const excelApi = {
         createdItems: number
         updatedItems: number
         skippedItems: number
-        defaultMemberPassword: string
       }
     }>('/excel/import/commit', payload)
     return data.summary
@@ -1004,12 +1048,23 @@ export const storageApi = {
     })
     return data
   },
-  async uploadImage(file: File) {
+  async uploadImage(file: File, options?: { scope?: 'internal' }) {
     const form = new FormData()
     form.append('file', file)
     const { data } = await apiClient.post<UploadedImageDTO>('/storage/upload-image', form, {
+      params: options?.scope ? { scope: options.scope } : undefined,
       headers: { 'Content-Type': 'multipart/form-data' },
       timeout: 30000
+    })
+    return data
+  },
+  async uploadFile(file: File, options?: { scope?: 'internal' }) {
+    const form = new FormData()
+    form.append('file', file)
+    const { data } = await apiClient.post<UploadedFileDTO>('/storage/upload-file', form, {
+      params: options?.scope ? { scope: options.scope } : undefined,
+      headers: { 'Content-Type': 'multipart/form-data' },
+      timeout: 60000
     })
     return data
   }
@@ -1066,6 +1121,14 @@ export const systemLogApi = {
     const { data } = await apiClient.get<OperationLogPagedResponse>('/system/operation-logs', {
       params: serializeLogQuery(params)
     })
+    return data
+  }
+}
+
+// Workbench · 首页工作台聚合概览
+export const workbenchApi = {
+  async overview() {
+    const { data } = await apiClient.get<WorkbenchOverviewDTO>('/workbench/overview')
     return data
   }
 }

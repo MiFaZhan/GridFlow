@@ -7,7 +7,7 @@ ENV NODE_ENV=production \
     UV_USE_IO_URING=0
 
 RUN sed -i -E "s|https?://(dl-)?cdn\.alpinelinux\.org(/alpine)?/|${ALPINE_MIRROR}/|g" /etc/apk/repositories \
-    && apk add --no-cache openssl tzdata
+    && apk add --no-cache openssl tzdata font-noto-cjk
 
 COPY apps ./apps
 

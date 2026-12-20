@@ -4,6 +4,7 @@ import { Monitor, Plus } from '@element-plus/icons-vue'
 import type { RedisHostDTO } from '@proj-manager/shared'
 import { assetApi } from '@/api'
 import { ENV_META } from './ui'
+import AppDrawer from '@/components/common/AppDrawer.vue'
 
 const props = defineProps<{
   initialHost?: string
@@ -51,10 +52,10 @@ onMounted(async () => {
 </script>
 
 <template>
-  <el-drawer
+  <AppDrawer
     :model-value="true"
-    size="min(940px, 95vw)"
-    class="redis-drawer"
+    size="lg"
+    drawer-class="redis-drawer"
     @closed="emit('close')"
   >
     <template #header>
@@ -198,7 +199,7 @@ onMounted(async () => {
         </component>
       </div>
     </div>
-  </el-drawer>
+  </AppDrawer>
 </template>
 
 <style scoped>

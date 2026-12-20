@@ -4,6 +4,7 @@ import dayjs from 'dayjs'
 import { ElMessage } from 'element-plus'
 import type { CustomerFeedbackBoardDTO, FeedbackType, WorkItemPriority } from '@proj-manager/shared'
 import { feedbackApi } from '@/api/feedback'
+import AppDrawer from '@/components/common/AppDrawer.vue'
 
 const props = defineProps<{
   modelValue: boolean
@@ -112,11 +113,11 @@ async function submit() {
 </script>
 
 <template>
-  <el-dialog
+  <AppDrawer
     :model-value="modelValue"
     :title="`批量粘贴反馈 · ${board?.name || ''}`"
-    width="min(700px, 94vw)"
-    :close-on-click-modal="false"
+    size="md"
+    mode="form"
     @update:model-value="emit('update:modelValue', $event)"
   >
     <div class="space-y-3">
@@ -147,7 +148,7 @@ async function submit() {
       <el-input
         v-model="rawText"
         type="textarea"
-        :rows="7"
+        :rows="10"
         placeholder="直接从微信群、钉钉或腾讯文档复制多行粘贴到此处：&#10;- 单列纯文本：每行一条反馈&#10;- 2列（Tab分隔）：提出人 [Tab] 需求/问题描述&#10;- 3列（Tab分隔）：模块 [Tab] 提出人 [Tab] 需求/问题描述"
       />
 
@@ -170,5 +171,5 @@ async function submit() {
         一键生成 ({{ parsedRows.length }})
       </el-button>
     </template>
-  </el-dialog>
+  </AppDrawer>
 </template>

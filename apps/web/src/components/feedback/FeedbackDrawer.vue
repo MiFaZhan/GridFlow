@@ -2,12 +2,13 @@
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import dayjs from 'dayjs'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { Check, CopyDocument, Delete, Link, Plus } from '@element-plus/icons-vue'
+import { Check, CopyDocument, Delete, Link, Plus, RefreshLeft } from '@element-plus/icons-vue'
 import {
   FEEDBACK_PRIORITY_LIST,
   FEEDBACK_SOURCE_LABELS,
   FEEDBACK_STATUS_LIST,
   FEEDBACK_TYPE_LIST,
+  formatRichTextSummary,
   getFeedbackPriorityMeta,
   getFeedbackStatusMeta,
   getFeedbackTypeMeta,
@@ -19,10 +20,12 @@ import {
   type FeedbackType,
   type WorkItemPriority
 } from '@proj-manager/shared'
+import { workItemApi } from '@/api'
 import { feedbackApi, type UpdateFeedbackItemPayload } from '@/api/feedback'
 import { useAuthStore } from '@/stores/auth'
 import { copyText } from '@/utils/clipboard'
 import RichImageField from '@/components/common/RichImageField.vue'
+import AppDrawer from '@/components/common/AppDrawer.vue'
 
 const props = defineProps<{
   modelValue: boolean
@@ -38,6 +41,7 @@ const emit = defineEmits<{
   (e: 'deleted', itemId: number): void
   (e: 'open-convert', item: CustomerFeedbackItemDTO, tab: 'create' | 'link'): void
   (e: 'open-work-item', workItemId: number): void
+  (e: 'work-item-returned'): void
 }>()
 
 const auth = useAuthStore()
@@ -46,6 +50,11 @@ const canReview = computed(() => auth.can('feedback:review'))
 const canSubmit = computed(() => auth.canAny(['feedback:submit', 'feedback:review']))
 const canSelfSubmit = computed(() => auth.can('feedback:submit'))
 const canConvert = computed(() => auth.can('feedback:convert'))
+const canReturnLinkedWorkItem = computed(
+  () =>
+    auth.can('work_item:manage_all') ||
+    (canConvert.value && auth.can('work_item:write'))
+)
 const canDeleteAny = computed(() => auth.can('feedback:delete'))
 const canEditDraftFields = computed(() => {
   if (!props.item) return false
@@ -70,6 +79,7 @@ const patchingMeta = ref(false)
 const savingText = ref(false)
 const deletingItem = ref(false)
 const unlinkingId = ref<number | null>(null)
+const returningWorkItemId = ref<number | null>(null)
 const copiedCode = ref(false)
 let copyTimer: ReturnType<typeof setTimeout> | null = null
 
@@ -198,6 +208,36 @@ async function saveTexts() {
   }
 }
 
+async function handleReturnWorkItem(workItemId: number, code: string) {
+  if (!props.item || !canReturnLinkedWorkItem.value) return
+  try {
+    await ElMessageBox.confirm(
+      `确定将研发需求 ${code} 退回客户反馈池吗？若该需求由客户反馈转入生成，将一并移出当前迭代/待办池并使本条反馈回到「待排期」。`,
+      '退回客户反馈池',
+      {
+        type: 'warning',
+        confirmButtonText: '确认退回',
+        cancelButtonText: '取消'
+      }
+    )
+  } catch {
+    return
+  }
+  returningWorkItemId.value = workItemId
+  try {
+    const res = await workItemApi.returnToFeedback([workItemId])
+    ElMessage.success(
+      res.deletedWorkItemIds.includes(workItemId)
+        ? `已将 ${code} 移出研发排期并退回客户反馈池`
+        : `已解除与标准需求 ${code} 的关联并退回待排期`
+    )
+    emit('work-item-returned')
+    await refreshLogs(props.item.id)
+  } finally {
+    returningWorkItemId.value = null
+  }
+}
+
 async function handleUnlink(workItemId: number, code: string) {
   if (!props.item || !canConvert.value) return
   try {
@@ -285,9 +325,10 @@ function formatTime(iso: string) {
 </script>
 
 <template>
-  <el-drawer
+  <AppDrawer
     :model-value="modelValue"
-    size="min(640px, 95vw)"
+    size="md"
+    :destroy-on-close="false"
     :before-close="handleBeforeClose"
     @update:model-value="emit('update:modelValue', $event)"
   >
@@ -579,18 +620,32 @@ function formatTime(iso: string) {
                 </span>
                 <span v-if="wi.ownerName" class="text-[11px] text-slate-500">@{{ wi.ownerName }}</span>
               </div>
-              <div class="text-xs text-slate-600 truncate mt-1">{{ wi.description }}</div>
+              <div class="text-xs text-slate-600 truncate mt-1">{{ formatRichTextSummary(wi.description, 140) }}</div>
             </div>
-            <el-button
-              v-if="canConvert"
-              size="small"
-              link
-              type="danger"
-              :icon="Delete"
-              :loading="unlinkingId === wi.workItemId"
-              title="取消关联"
-              @click.stop="handleUnlink(wi.workItemId, wi.code)"
-            />
+            <div class="flex items-center gap-1 shrink-0">
+              <el-button
+                v-if="canReturnLinkedWorkItem && wi.status !== 'RELEASED'"
+                size="small"
+                link
+                type="warning"
+                :icon="RefreshLeft"
+                :loading="returningWorkItemId === wi.workItemId"
+                title="退回客户反馈池（移出迭代/待办池）"
+                @click.stop="handleReturnWorkItem(wi.workItemId, wi.code)"
+              >
+                退回反馈池
+              </el-button>
+              <el-button
+                v-if="canConvert"
+                size="small"
+                link
+                type="danger"
+                :icon="Delete"
+                :loading="unlinkingId === wi.workItemId"
+                title="仅取消关联（保留研发需求）"
+                @click.stop="handleUnlink(wi.workItemId, wi.code)"
+              />
+            </div>
           </div>
         </div>
       </div>
@@ -605,7 +660,7 @@ function formatTime(iso: string) {
           :model-value="canEditDraftFields ? editContent : item.content"
           :readonly="!canEditDraftFields"
           :rows="4"
-          placeholder="请输入客户原始需求或问题描述，支持粘贴截图..."
+          placeholder="请输入客户原始需求或问题描述，支持粘贴截图或上传 Word / PDF / MD 等附件..."
           @update:model-value="(v) => (editContent = v)"
         />
       </div>
@@ -620,7 +675,7 @@ function formatTime(iso: string) {
           :model-value="canReview ? editCustomerReply : item.customerReply || ''"
           :readonly="!canReview"
           :rows="3"
-          placeholder="写给客户的回复、已有功能指引、不处理原因或上线说明..."
+          placeholder="写给客户的回复、已有功能指引或上线说明，支持附带截图与文档附件..."
           empty-text="暂无对外答复"
           @update:model-value="(v) => (editCustomerReply = v)"
         />
@@ -636,7 +691,8 @@ function formatTime(iso: string) {
           :model-value="canSubmit ? editInternalNote : item.internalNote || ''"
           :readonly="!canSubmit"
           :rows="3"
-          placeholder="记录技术评估、工作量判断、合同范围、架构方案等（客户完全不可见）..."
+          upload-scope="internal"
+          placeholder="记录技术评估、工作量判断、方案文档等，支持粘贴截图或拖拽 Word / PDF / MD 附件（客户不可见）..."
           empty-text="暂无内部备注"
           @update:model-value="(v) => (editInternalNote = v)"
         />
@@ -682,7 +738,7 @@ function formatTime(iso: string) {
         </ol>
       </div>
     </div>
-  </el-drawer>
+  </AppDrawer>
 </template>
 
 <style scoped>

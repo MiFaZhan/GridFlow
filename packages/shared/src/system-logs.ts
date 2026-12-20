@@ -1,6 +1,11 @@
 /** 系统管理 · 登录日志 / 操作日志 */
 
-export type LoginFailReason = 'USER_NOT_FOUND' | 'WRONG_PASSWORD' | 'USER_DISABLED'
+export type LoginFailReason =
+  | 'USER_NOT_FOUND'
+  | 'WRONG_PASSWORD'
+  | 'USER_DISABLED'
+  | 'CAPTCHA_FAILED'
+  | 'RATE_LIMITED'
 
 export type LoginType = 'PASSWORD' | 'SESSION_RESUME'
 
@@ -12,7 +17,9 @@ export const LOGIN_TYPE_LABELS: Record<LoginType, string> = {
 export const LOGIN_FAIL_REASON_LABELS: Record<LoginFailReason, string> = {
   USER_NOT_FOUND: '账号不存在',
   WRONG_PASSWORD: '密码错误',
-  USER_DISABLED: '账号已停用'
+  USER_DISABLED: '账号已停用',
+  CAPTCHA_FAILED: '人机验证未通过',
+  RATE_LIMITED: '登录频率受限'
 }
 
 /** 操作日志模块（服务端路由对照表与前端筛选共用） */
@@ -23,6 +30,9 @@ export const OPERATION_LOG_MODULES = [
   '项目',
   'Excel',
   '资源台账',
+  '帮助中心',
+  '产品演示',
+  '版本发布',
   '云效',
   '成员管理',
   '角色权限',

@@ -3,9 +3,10 @@ import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import dayjs from 'dayjs'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { Check, CopyDocument, TopRight } from '@element-plus/icons-vue'
+import { Check, CopyDocument, RefreshLeft, TopRight } from '@element-plus/icons-vue'
 import {
   canEditWorkItem,
+  canReturnWorkItemToFeedback,
   getFeedbackStatusMeta,
   getPriorityMeta,
   getStatusMeta,
@@ -14,6 +15,7 @@ import {
   WORK_ITEM_PRIORITY_LIST,
   WORK_ITEM_STATUS_LIST,
   WORK_ITEM_TYPE_LIST,
+  type ReturnWorkItemsToFeedbackResult,
   type WorkItemDTO,
   type WorkItemLogDTO,
   type WorkItemPriority,
@@ -22,10 +24,12 @@ import {
 } from '@proj-manager/shared'
 import { workItemApi, type CreateWorkItemPayload } from '@/api'
 import { useAuthStore } from '@/stores/auth'
+import { useFeedbackStore } from '@/stores/feedback'
 import { useWorkspaceStore } from '@/stores/workspace'
 import { copyText } from '@/utils/clipboard'
 import CarryOverBadge from '@/components/common/CarryOverBadge.vue'
 import RichImageField from '@/components/common/RichImageField.vue'
+import AppDrawer from '@/components/common/AppDrawer.vue'
 
 const props = withDefaults(
   defineProps<{
@@ -39,10 +43,12 @@ const props = withDefaults(
 const emit = defineEmits<{
   (e: 'update:modelValue', v: boolean): void
   (e: 'updated', item: WorkItemDTO): void
+  (e: 'returned-to-feedback', result: ReturnWorkItemsToFeedbackResult): void
 }>()
 
 const router = useRouter()
 const auth = useAuthStore()
+const feedbackStore = useFeedbackStore()
 const workspace = useWorkspaceStore()
 
 function jumpToCustomerFeedback(boardId: number, feedbackId: number) {
@@ -62,6 +68,9 @@ const canEditOwner = computed(() => {
   if (canManageAll.value) return true
   return props.item.createdById === auth.user?.id
 })
+const canReturnToFeedback = computed(
+  () => !props.readonly && Boolean(props.item && canReturnWorkItemToFeedback(props.item, auth.user))
+)
 const assignableSprints = computed(() =>
   canManageAll.value ? workspace.sprints : workspace.sprints.filter((s) => s.status !== 'CLOSED')
 )
@@ -102,6 +111,7 @@ const editRemark = ref('')
 const editModule = ref('')
 const saving = ref(false)
 const patchingMeta = ref(false)
+const returningToFeedback = ref(false)
 const copiedCode = ref(false)
 let copyTimer: ReturnType<typeof setTimeout> | null = null
 
@@ -193,6 +203,66 @@ async function patchMeta(patch: Partial<CreateWorkItemPayload>, feedback?: strin
   }
 }
 
+function handleSprintSelectChange(v: number | '__none__' | '__return_feedback__') {
+  if (v === '__return_feedback__') {
+    void handleReturnToFeedback()
+    return
+  }
+  void patchMeta({ sprintId: v === '__none__' ? null : v }, '所属迭代已更新')
+}
+
+async function handleReturnToFeedback() {
+  if (!props.item || !canReturnToFeedback.value || returningToFeedback.value) return
+  const target = props.item
+  const notes: string[] = []
+  if (target.createdFromFeedback) {
+    notes.push(
+      `确定将「${target.code}」退回客户反馈池吗？将移除本次排期生成的研发需求单，关联客户反馈自动回到「客户反馈 → 待排期」，不再停留在产品待办池。`
+    )
+  } else {
+    notes.push(
+      `「${target.code}」为产品标准需求（手动关联客户反馈）。确认解除关联并将客户反馈退回「待排期」吗？原研发需求将保留。`
+    )
+  }
+  if (['IN_PROGRESS', 'INTEGRATING', 'COMPLETED', 'PENDING_RELEASE'].includes(target.status)) {
+    notes.push('注意：该需求当前已开始开发或待上线，请确认是否退回。')
+  }
+
+  try {
+    await ElMessageBox.confirm(notes.join('\n'), '退回客户反馈池', {
+      type: 'warning',
+      confirmButtonText: '确认退回',
+      cancelButtonText: '取消'
+    })
+  } catch {
+    return
+  }
+
+  returningToFeedback.value = true
+  try {
+    const res = await workItemApi.returnToFeedback([target.id])
+    const wasDeleted = res.deletedWorkItemIds.includes(target.id)
+    ElMessage.success(
+      wasDeleted
+        ? '已退回客户反馈池，关联客户反馈已回到「待排期」'
+        : '已解除客户反馈关联，关联反馈已回到「待排期」'
+    )
+    if (auth.can('feedback:view')) {
+      void feedbackStore.refreshSummary()
+    }
+    emit('returned-to-feedback', res)
+    if (wasDeleted) {
+      emit('update:modelValue', false)
+    } else {
+      const latest = await workItemApi.get(target.id)
+      emit('updated', latest)
+      await refreshLogs(target.id)
+    }
+  } finally {
+    returningToFeedback.value = false
+  }
+}
+
 function handleModuleBlur() {
   if (!props.item || effectiveReadonly.value) return
   const next = editModule.value.trim()
@@ -261,9 +331,10 @@ function formatTime(iso: string) {
 </script>
 
 <template>
-  <el-drawer
+  <AppDrawer
     :model-value="modelValue"
-    size="min(600px, 94vw)"
+    size="md"
+    :destroy-on-close="false"
     :before-close="handleBeforeClose"
     @update:model-value="emit('update:modelValue', $event)"
   >
@@ -395,9 +466,14 @@ function formatTime(iso: string) {
             size="small"
             filterable
             class="w-full"
-            :disabled="patchingMeta"
-            @update:model-value="(v: number | '__none__') => patchMeta({ sprintId: v === '__none__' ? null : v }, '所属迭代已更新')"
+            :disabled="patchingMeta || returningToFeedback"
+            @update:model-value="handleSprintSelectChange"
           >
+            <el-option
+              v-if="canReturnToFeedback"
+              label="退回客户反馈池（取消本次排期）"
+              value="__return_feedback__"
+            />
             <el-option label="未排期（产品待办）" value="__none__" />
             <el-option v-for="sp in assignableSprints" :key="sp.id" :label="sp.name" :value="sp.id" />
           </el-select>
@@ -499,7 +575,7 @@ function formatTime(iso: string) {
           :model-value="effectiveReadonly ? item.description : editDesc"
           :readonly="effectiveReadonly"
           :rows="4"
-          placeholder="请输入详细需求描述，支持直接 Ctrl/Cmd+V 粘贴或拖拽截图..."
+          placeholder="请输入详细需求描述，支持粘贴截图或拖拽上传 Word / PDF / MD 等附件..."
           empty-text="暂无描述"
           @update:model-value="(v) => (editDesc = v)"
         />
@@ -511,7 +587,7 @@ function formatTime(iso: string) {
           :model-value="effectiveReadonly ? item.remark || '' : editRemark"
           :readonly="effectiveReadonly"
           :rows="3"
-          placeholder="记录关联文档、接口说明或上线注意事项，支持粘贴/上传截图..."
+          placeholder="记录关联文档、接口说明或上线注意事项，支持粘贴截图与上传 Word / PDF / MD 等附件..."
           empty-text="暂无备注"
           @update:model-value="(v) => (editRemark = v)"
         />
@@ -528,8 +604,21 @@ function formatTime(iso: string) {
 
       <!-- Linked Customer Feedback Refs -->
       <div v-if="item.feedbackRefs && item.feedbackRefs.length > 0">
-        <div class="text-xs font-semibold text-slate-600 mb-2">
-          关联客户反馈来源（{{ item.feedbackRefs.length }}）
+        <div class="flex items-center justify-between gap-2 mb-2">
+          <span class="text-xs font-semibold text-slate-600">
+            关联客户反馈来源（{{ item.feedbackRefs.length }}）
+          </span>
+          <el-button
+            v-if="canReturnToFeedback"
+            size="small"
+            type="warning"
+            plain
+            :icon="RefreshLeft"
+            :loading="returningToFeedback"
+            @click="handleReturnToFeedback"
+          >
+            退回客户反馈池
+          </el-button>
         </div>
         <div class="space-y-1.5">
           <button
@@ -605,7 +694,7 @@ function formatTime(iso: string) {
         </ol>
       </div>
     </div>
-  </el-drawer>
+  </AppDrawer>
 </template>
 
 <style scoped>

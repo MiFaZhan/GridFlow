@@ -19,6 +19,7 @@ import type {
   TencentDocsBatchAnalyzeResponse,
   TencentDocsBatchCommitBoardInput,
   TencentDocsBatchCommitResponse,
+  UploadedFileDTO,
   UploadedImageDTO,
   WorkItemDTO,
   WorkItemPriority,
@@ -254,7 +255,11 @@ export const feedbackApi = {
       customerReply: string | null
     }>
   ) {
-    const { data } = await apiClient.post<{ items: CustomerFeedbackItemDTO[]; count: number }>(
+    const { data } = await apiClient.post<{
+      items: CustomerFeedbackItemDTO[]
+      count: number
+      updatedCount?: number
+    }>(
       '/feedback/items/batch-update',
       { ids, data: dataPayload }
     )
@@ -409,10 +414,10 @@ export const feedbackApi = {
     return data
   },
 
-  async commitTencentDocsBatch(boards: TencentDocsBatchCommitBoardInput[]) {
+  async commitTencentDocsBatch(boards: TencentDocsBatchCommitBoardInput[], importId?: string) {
     const { data } = await apiClient.post<TencentDocsBatchCommitResponse>(
       '/feedback/import/tencent-docs/commit',
-      { boards },
+      { importId, boards },
       { timeout: 120000 }
     )
     return data
@@ -432,6 +437,7 @@ export const feedbackApi = {
   async commitImport(
     boardId: number,
     payload: {
+      importId?: string
       conflictStrategy: 'skip' | 'overwrite'
       externalDocUrl?: string | null
       items: Array<{
@@ -544,6 +550,23 @@ export const publicFeedbackApi = {
       `/public/feedback/${encodeURIComponent(token)}/upload-image`,
       form,
       {
+        headers: {
+          'Content-Type': 'multipart/form-data',
+          ...(passcode ? { 'x-share-passcode': passcode } : {})
+        }
+      }
+    )
+    return data
+  },
+
+  async uploadFile(token: string, file: File, passcode?: string) {
+    const form = new FormData()
+    form.append('file', file)
+    const { data } = await publicClient.post<UploadedFileDTO>(
+      `/public/feedback/${encodeURIComponent(token)}/upload-file`,
+      form,
+      {
+        timeout: 60000,
         headers: {
           'Content-Type': 'multipart/form-data',
           ...(passcode ? { 'x-share-passcode': passcode } : {})

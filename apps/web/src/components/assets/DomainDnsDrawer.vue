@@ -22,8 +22,10 @@ import {
 } from '@proj-manager/shared'
 import { assetApi } from '@/api'
 import { useAuthStore } from '@/stores/auth'
+import { useProjectColor } from '@/composables/useProjectColor'
 import CopyValue from './CopyValue.vue'
 import DnsRecordDialog from './DnsRecordDialog.vue'
+import AppDrawer from '@/components/common/AppDrawer.vue'
 import { DOMAIN_SOURCE_META, ENV_META, getDnsTypeMeta, getSubjectPalette } from './ui'
 
 const props = defineProps<{
@@ -62,7 +64,16 @@ const editingRecord = ref<DnsRecordDTO | null>(null)
 const mutatingId = ref<string | null>(null)
 
 const auth = useAuthStore()
+const { projectColor } = useProjectColor()
 const canManageDns = computed(() => auth.can('asset:dns:manage'))
+
+const linkedProjects = computed(() =>
+  currentDomain.value.projects?.length
+    ? currentDomain.value.projects
+    : currentDomain.value.project
+      ? [currentDomain.value.project]
+      : []
+)
 
 const subjectName = computed(() => currentDomain.value.cloudAccount?.entityName || '手工登记')
 const subjectPalette = computed(() =>
@@ -261,11 +272,10 @@ onMounted(async () => {
 </script>
 
 <template>
-  <el-drawer
+  <AppDrawer
     :model-value="true"
-    size="min(1180px, 92vw)"
-    class="dns-wide-drawer"
-    destroy-on-close
+    size="xl"
+    drawer-class="dns-wide-drawer"
     @closed="emit('close')"
   >
     <template #header>
@@ -312,6 +322,14 @@ onMounted(async () => {
             <span>阿里云实时解析管理 · 共 <strong class="font-mono-code">{{ total }}</strong> 条记录</span>
             <span v-if="currentDomain.versionCode" class="sep">·</span>
             <span v-if="currentDomain.versionCode">{{ currentDomain.versionCode }}</span>
+            <span v-if="linkedProjects.length > 0" class="sep">·</span>
+            <span v-if="linkedProjects.length > 0" class="drawer-projects">
+              <span>关联项目：</span>
+              <span v-for="proj in linkedProjects" :key="proj.id" class="drawer-project-chip">
+                <span class="asset-project-dot" :style="{ background: projectColor(proj.id) }" />
+                <span>{{ proj.name }}</span>
+              </span>
+            </span>
             <span v-if="nsResult" class="sep">·</span>
             <span
               v-if="nsResult"
@@ -429,7 +447,7 @@ onMounted(async () => {
                 <th>线路 / TTL</th>
                 <th>状态</th>
                 <th>备注</th>
-                <th style="text-align: right">操作</th>
+                <th>操作</th>
               </tr>
             </thead>
             <tbody>
@@ -557,7 +575,7 @@ onMounted(async () => {
                 </td>
 
                 <!-- Actions -->
-                <td class="pm-grid-cell" style="text-align: right">
+                <td class="pm-grid-cell">
                   <div class="asset-action-group">
                     <el-button
                       link
@@ -620,7 +638,7 @@ onMounted(async () => {
       @close="dialogVisible = false"
       @saved="handleRecordSaved"
     />
-  </el-drawer>
+  </AppDrawer>
 </template>
 
 <style scoped>
@@ -702,6 +720,27 @@ onMounted(async () => {
 
 .sep {
   opacity: 0.45;
+}
+
+.drawer-projects {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.drawer-project-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 0 6px;
+  height: 19px;
+  border-radius: 4px;
+  border: 1px solid var(--border-subtle);
+  background: #ffffff;
+  color: var(--text-primary);
+  font-size: 11.5px;
+  font-weight: 500;
 }
 
 .ns-inline-chip {

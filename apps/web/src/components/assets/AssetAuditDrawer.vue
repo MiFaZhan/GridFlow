@@ -4,6 +4,7 @@ import dayjs from 'dayjs'
 import { assetApi } from '@/api'
 import type { AssetAuditDTO } from '@proj-manager/shared'
 import { AUDIT_ACTION_META, AUDIT_TARGET_LABELS, getAuditActionMeta } from './ui'
+import AppDrawer from '@/components/common/AppDrawer.vue'
 
 const emit = defineEmits<{ close: [] }>()
 
@@ -113,10 +114,10 @@ function formatDetail(action: string, detail: string | null): string {
 </script>
 
 <template>
-  <el-drawer
+  <AppDrawer
     :model-value="true"
-    size="min(900px, 95vw)"
-    class="audit-drawer"
+    size="lg"
+    drawer-class="audit-drawer"
     @closed="emit('close')"
   >
     <template #header>
@@ -222,7 +223,7 @@ function formatDetail(action: string, detail: string | null): string {
         />
       </div>
     </div>
-  </el-drawer>
+  </AppDrawer>
 </template>
 
 <style scoped>

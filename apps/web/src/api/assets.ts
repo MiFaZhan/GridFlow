@@ -14,7 +14,11 @@ import type {
   DnsRecordDTO,
   DnsRecordProbeResultDTO,
   DomainNsCheckResultDTO,
-  RedisHostDTO
+  RedisHostDTO,
+  ServerLogSourceType,
+  ServerLogSourcesDTO,
+  ServerLogTailResultDTO,
+  ServerSshCredentialStatusDTO
 } from '@proj-manager/shared'
 import { assetPaths } from '@proj-manager/shared'
 import { apiClient } from './client'
@@ -198,5 +202,134 @@ export const assetApi = {
     await apiClient.delete(`/assets/domains/${id}/records/${encodeURIComponent(recordId)}`, {
       timeout: 25000
     })
+  },
+  // Server runtime logs (SSH)
+  async getServerLogCredentialStatus(serverId: number) {
+    return (
+      await apiClient.get<ServerSshCredentialStatusDTO>(`/assets/servers/${serverId}/logs/credential`, {
+        silentError: true
+      })
+    ).data
+  },
+  async savePersonalSshCredential(serverId: number, payload: { sshAccount: string; sshPassword: string }) {
+    return (
+      await apiClient.put<ServerSshCredentialStatusDTO>(
+        `/assets/servers/${serverId}/logs/credential`,
+        payload,
+        { timeout: 20000, silentError: true }
+      )
+    ).data
+  },
+  async deletePersonalSshCredential(serverId: number) {
+    return (
+      await apiClient.delete<ServerSshCredentialStatusDTO>(`/assets/servers/${serverId}/logs/credential`)
+    ).data
+  },
+  async listServerLogSources(serverId: number) {
+    return (
+      await apiClient.get<ServerLogSourcesDTO>(`/assets/servers/${serverId}/logs/sources`, {
+        timeout: 25000,
+        silentError: true
+      })
+    ).data
+  },
+  async fetchServerLogTail(
+    serverId: number,
+    payload: { sourceType: ServerLogSourceType; target: string; lines: number; keyword?: string }
+  ) {
+    return (
+      await apiClient.post<ServerLogTailResultDTO>(`/assets/servers/${serverId}/logs/tail`, payload, {
+        timeout: 30000,
+        silentError: true
+      })
+    ).data
+  },
+  streamServerLogs(
+    serverId: number,
+    params: { sourceType: ServerLogSourceType; target: string; lines: number; keyword?: string },
+    handlers: {
+      onChunk: (chunk: string) => void
+      onStatus?: (state: string, message?: string) => void
+      onError?: (message: string, code?: string) => void
+    }
+  ): AbortController {
+    const controller = new AbortController()
+    const search = new URLSearchParams({
+      sourceType: params.sourceType,
+      target: params.target,
+      lines: String(params.lines)
+    })
+    if (params.keyword?.trim()) {
+      search.set('keyword', params.keyword.trim())
+    }
+    const token = localStorage.getItem('pm_token')
+    const url = `/api/assets/servers/${serverId}/logs/stream?${search.toString()}`
+
+    void (async () => {
+      try {
+        const res = await fetch(url, {
+          method: 'GET',
+          headers: token ? { Authorization: `Bearer ${token}` } : {},
+          signal: controller.signal
+        })
+        if (!res.ok) {
+          let message = `实时日志流连接失败（HTTP ${res.status}）`
+          let code: string | undefined
+          try {
+            const body = (await res.json()) as { message?: string; code?: string }
+            if (body?.message) message = body.message
+            if (body?.code) code = body.code
+          } catch {
+            // ignore
+          }
+          handlers.onError?.(message, code)
+          return
+        }
+        const reader = res.body?.getReader()
+        if (!reader) {
+          handlers.onError?.('当前浏览器不支持流式读取响应')
+          return
+        }
+        const decoder = new TextDecoder('utf-8')
+        let buffer = ''
+        while (true) {
+          const { done, value } = await reader.read()
+          if (done) break
+          buffer += decoder.decode(value, { stream: true })
+          const blocks = buffer.split(/\r?\n\r?\n/)
+          buffer = blocks.pop() ?? ''
+          for (const block of blocks) {
+            let eventName = 'message'
+            const dataLines: string[] = []
+            for (const line of block.split(/\r?\n/)) {
+              if (line.startsWith('event:')) eventName = line.slice(6).trim()
+              else if (line.startsWith('data:')) dataLines.push(line.slice(5).trim())
+            }
+            if (dataLines.length === 0) continue
+            const rawData = dataLines.join('\n')
+            try {
+              const parsed = JSON.parse(rawData) as Record<string, unknown>
+              if (eventName === 'log' && typeof parsed.chunk === 'string') {
+                handlers.onChunk(parsed.chunk)
+              } else if (eventName === 'status') {
+                handlers.onStatus?.(String(parsed.state ?? ''), parsed.message ? String(parsed.message) : undefined)
+              } else if (eventName === 'error') {
+                handlers.onError?.(
+                  String(parsed.message ?? '日志流异常中断'),
+                  parsed.code ? String(parsed.code) : undefined
+                )
+              }
+            } catch {
+              // ignore malformed SSE frame
+            }
+          }
+        }
+      } catch (err) {
+        if ((err as { name?: string })?.name === 'AbortError') return
+        handlers.onError?.(err instanceof Error ? err.message : '实时日志流连接异常')
+      }
+    })()
+
+    return controller
   }
 }

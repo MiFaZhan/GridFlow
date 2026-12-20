@@ -12,6 +12,7 @@ import {
 import { workItemApi, type CreateWorkItemPayload } from '@/api'
 import { useAuthStore } from '@/stores/auth'
 import { useWorkspaceStore } from '@/stores/workspace'
+import AppDrawer from '@/components/common/AppDrawer.vue'
 
 const props = defineProps<{
   modelValue: boolean
@@ -179,11 +180,11 @@ async function handleSubmit() {
 </script>
 
 <template>
-  <el-dialog
+  <AppDrawer
     :model-value="modelValue"
     title="从表格 / 文本批量粘贴建行"
-    width="min(780px, 94vw)"
-    :close-on-click-modal="false"
+    size="lg"
+    mode="form"
     @update:model-value="emit('update:modelValue', $event)"
   >
     <div class="space-y-4">
@@ -243,7 +244,7 @@ async function handleSubmit() {
         <div class="text-xs font-semibold text-slate-600 mb-1.5">
           实时解析预览（共 {{ parsedRows.length }} 条，系统将自动生成编号）
         </div>
-        <div class="max-h-52 overflow-y-auto border border-slate-200 rounded-lg">
+        <div class="max-h-96 overflow-y-auto border border-slate-200 rounded-lg">
           <el-table :data="parsedRows" size="small">
             <el-table-column prop="projectName" label="项目" width="105" />
             <el-table-column prop="moduleName" label="模块" width="95" />
@@ -261,5 +262,5 @@ async function handleSubmit() {
         批量创建 {{ parsedRows.length }} 条
       </el-button>
     </template>
-  </el-dialog>
+  </AppDrawer>
 </template>

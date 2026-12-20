@@ -84,6 +84,7 @@ interface ProjectAsset extends AssetBase {
 export interface AssetServerDTO extends ProjectAsset {
   provider: string
   ip: string
+  internalIp: string | null
   env: AssetEnv
   purpose: string
   status: AssetServerStatus
@@ -172,6 +173,8 @@ export interface AssetDomainDTO extends AssetBase {
   isMultiAccount: boolean
   projectId: number | null
   project: { id: number; name: string } | null
+  projectIds: number[]
+  projects: { id: number; name: string }[]
   cloudAccount: {
     id: number
     entityName: string
@@ -279,4 +282,56 @@ export interface AssetAuditDTO {
   detail: string | null
   createdAt: string
   operator: { realName: string } | null
+}
+export type ServerLogSourceType = 'DOCKER' | 'FILE'
+export type ServerSshCredentialSource = 'PERSONAL' | 'SERVER' | 'NONE'
+export interface ServerSshCredentialStatusDTO {
+  source: ServerSshCredentialSource
+  hasPersonal: boolean
+  personalAccount: string | null
+  personalPasswordMask: string | null
+  personalLastVerifiedAt: string | null
+  hasServerDefault: boolean
+  serverAccount: string | null
+}
+export interface ServerLogContainerDTO {
+  name: string
+  image: string
+  status: string
+  ports: string
+  running: boolean
+}
+export interface ServerLogFileDTO {
+  name: string
+  path: string
+  size: number
+  mtime: string
+}
+export interface ServerLogDirDTO {
+  label: string
+  dirPath: string
+  ports: number[]
+  files: ServerLogFileDTO[]
+  defaultFilePath: string | null
+}
+export interface ServerLogSourcesDTO {
+  server: {
+    id: number
+    name: string
+    ip: string
+    env: AssetEnv
+  }
+  credentialSource: 'PERSONAL' | 'SERVER'
+  sshAccount: string
+  sshHost: string
+  usedInternalIp: boolean
+  containers: ServerLogContainerDTO[]
+  logDirs: ServerLogDirDTO[]
+  discoveredAt: string
+}
+export interface ServerLogTailResultDTO {
+  content: string
+  lineCount: number
+  truncated: boolean
+  fetchedAt: string
 }

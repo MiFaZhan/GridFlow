@@ -8,6 +8,7 @@ import {
   type UserEffectivePermissionsDTO
 } from '@proj-manager/shared'
 import { userApi } from '@/api'
+import AppDrawer from '@/components/common/AppDrawer.vue'
 
 const props = defineProps<{
   modelValue: boolean
@@ -70,10 +71,9 @@ watch(
 </script>
 
 <template>
-  <el-drawer
+  <AppDrawer
     :model-value="modelValue"
-    size="min(620px, 94vw)"
-    destroy-on-close
+    size="md"
     @update:model-value="emit('update:modelValue', $event)"
   >
     <template #header>
@@ -180,7 +180,7 @@ watch(
         </div>
       </div>
     </div>
-  </el-drawer>
+  </AppDrawer>
 </template>
 
 <style scoped>

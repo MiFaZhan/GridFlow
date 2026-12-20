@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed } from 'vue'
-import { Picture } from '@element-plus/icons-vue'
-import { getStatusMeta, parseEmbeddedImages, type WorkItemDTO } from '@proj-manager/shared'
+import { Paperclip, Picture } from '@element-plus/icons-vue'
+import { getStatusMeta, parseRichContent, type WorkItemDTO } from '@proj-manager/shared'
 import CarryOverBadge from '@/components/common/CarryOverBadge.vue'
 
 const props = defineProps<{
@@ -74,6 +74,21 @@ const memberColumns = computed<MemberColumn[]>(() => {
       return b.total - a.total
     })
 })
+function getRowMediaSummary(item: WorkItemDTO) {
+  const desc = parseRichContent(item.description)
+  const remark = parseRichContent(item.remark)
+  return {
+    title:
+      desc.text ||
+      (desc.attachments.length > 0
+        ? `[附件：${desc.attachments[0].name}]`
+        : desc.images.length > 0
+          ? '[图片需求]'
+          : ''),
+    imageCount: desc.images.length + remark.images.length,
+    attachmentCount: desc.attachments.length + remark.attachments.length
+  }
+}
 </script>
 
 <template>
@@ -174,14 +189,20 @@ const memberColumns = computed<MemberColumn[]>(() => {
                 <CarryOverBadge v-if="item.carryOverCount > 0" :count="item.carryOverCount" compact />
               </div>
               <div class="text-xs text-slate-800 line-clamp-2 leading-relaxed">
-                {{ parseEmbeddedImages(item.description).text || '[图片需求]' }}
+                {{ getRowMediaSummary(item).title }}
               </div>
               <div
-                v-if="parseEmbeddedImages(item.description).images.length > 0"
-                class="mt-1 inline-flex items-center gap-1 text-[10.5px] text-slate-500"
+                v-if="getRowMediaSummary(item).imageCount > 0 || getRowMediaSummary(item).attachmentCount > 0"
+                class="mt-1 flex items-center flex-wrap gap-2 text-[10.5px] text-slate-500"
               >
-                <el-icon :size="11"><Picture /></el-icon>
-                <span>{{ parseEmbeddedImages(item.description).images.length }} 张截图</span>
+                <span v-if="getRowMediaSummary(item).imageCount > 0" class="inline-flex items-center gap-1">
+                  <el-icon :size="11"><Picture /></el-icon>
+                  <span>{{ getRowMediaSummary(item).imageCount }} 张截图</span>
+                </span>
+                <span v-if="getRowMediaSummary(item).attachmentCount > 0" class="inline-flex items-center gap-1 text-indigo-600">
+                  <el-icon :size="11"><Paperclip /></el-icon>
+                  <span>{{ getRowMediaSummary(item).attachmentCount }} 个附件</span>
+                </span>
               </div>
             </div>
           </div>

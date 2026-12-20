@@ -29,6 +29,13 @@ export const cloudSchema = z.object({
 export const serverSchema = z.object({
   name: required(100),
   ip,
+  internalIp: z
+    .string()
+    .trim()
+    .ip()
+    .or(z.literal(''))
+    .nullish()
+    .transform((v) => (v ? v : null)),
   provider: required(32),
   env: z.enum(ASSET_ENV_LIST).default('PROD'),
   purpose: z.string().max(255).default(''),

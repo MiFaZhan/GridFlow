@@ -30,6 +30,8 @@ import {
 import { roleApi, userApi } from '@/api'
 import { useAuthStore } from '@/stores/auth'
 import UserPermissionsDrawer from '@/components/system/UserPermissionsDrawer.vue'
+import AppDrawer from '@/components/common/AppDrawer.vue'
+import AppDialog from '@/components/common/AppDialog.vue'
 
 const auth = useAuthStore()
 
@@ -816,7 +818,7 @@ onMounted(async () => {
                     <th style="width: 140px">账号</th>
                     <th style="width: 90px">状态</th>
                     <th>所拥有的全部角色</th>
-                    <th style="width: 170px; text-align: right">操作</th>
+                    <th style="width: 170px">操作</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -861,20 +863,22 @@ onMounted(async () => {
                         </span>
                       </div>
                     </td>
-                    <td class="pm-grid-cell text-right">
-                      <el-button link type="primary" size="small" :icon="View" @click="openUserPermDrawer(m)">
-                        生效权限
-                      </el-button>
-                      <el-button
-                        v-if="canEditSelectedMembers"
-                        link
-                        type="danger"
-                        size="small"
-                        :disabled="selectedRole.isSuperAdmin && m.id === auth.user?.id"
-                        @click="handleRemoveMember(m)"
-                      >
-                        移出
-                      </el-button>
+                    <td class="pm-grid-cell">
+                      <div class="asset-action-group">
+                        <el-button link type="primary" size="small" :icon="View" @click="openUserPermDrawer(m)">
+                          生效权限
+                        </el-button>
+                        <el-button
+                          v-if="canEditSelectedMembers"
+                          link
+                          type="danger"
+                          size="small"
+                          :disabled="selectedRole.isSuperAdmin && m.id === auth.user?.id"
+                          @click="handleRemoveMember(m)"
+                        >
+                          移出
+                        </el-button>
+                      </div>
                     </td>
                   </tr>
                 </tbody>
@@ -885,12 +889,12 @@ onMounted(async () => {
       </main>
     </div>
 
-    <!-- Create / Edit Role Dialog -->
-    <el-dialog
+    <!-- Create / Edit Role Drawer -->
+    <AppDrawer
       v-model="roleDialogVisible"
       :title="editingRoleId ? '编辑角色信息' : '新建角色'"
-      width="min(500px, 94vw)"
-      destroy-on-close
+      size="sm"
+      mode="form"
     >
       <el-form label-position="top" @submit.prevent="submitRoleForm">
         <el-form-item label="角色名称" required>
@@ -958,14 +962,14 @@ onMounted(async () => {
           {{ editingRoleId ? '保存修改' : '确认创建' }}
         </el-button>
       </template>
-    </el-dialog>
+    </AppDrawer>
 
     <!-- Add Members to Role Dialog -->
-    <el-dialog
+    <AppDialog
       v-model="addMemberDialogVisible"
       :title="`添加成员到「${selectedRole?.name || ''}」`"
-      width="min(480px, 94vw)"
-      destroy-on-close
+      size="xs"
+      mode="form"
     >
       <div v-if="addableUsers.length === 0" class="py-6 text-center text-xs text-slate-400">
         所有团队成员都已在该角色中
@@ -1001,7 +1005,7 @@ onMounted(async () => {
           确认添加（{{ addingMemberIds.length }}）
         </el-button>
       </template>
-    </el-dialog>
+    </AppDialog>
 
     <!-- User Effective Permissions Drawer -->
     <UserPermissionsDrawer

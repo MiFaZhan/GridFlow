@@ -14,7 +14,8 @@ export const fields: Record<AssetKind, Field[]> = {
   servers: [
     { key: 'name', label: '服务器别名', required: true },
     { key: 'provider', label: '云厂商', type: 'select', options: providers, required: true },
-    { key: 'ip', label: 'IP 地址', required: true },
+    { key: 'ip', label: '公网 IP 地址', required: true },
+    { key: 'internalIp', label: '内网 IP（优先用于内网 SSH）' },
     { key: 'env', label: '环境', type: 'select', options: assetEnvLabels, initial: 'PROD' },
     { key: 'purpose', label: '用途' },
     { key: 'status', label: '运行状态', type: 'select', options: assetStatusLabels, initial: 'ACTIVE' },

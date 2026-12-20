@@ -1,12 +1,13 @@
 <script setup lang="ts">
 import { computed, reactive, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { CopyDocument, Delete, Link, Plus, Refresh } from '@element-plus/icons-vue'
+import { CopyDocument, Delete, Link, Plus, Refresh, TopRight } from '@element-plus/icons-vue'
 import type { CustomerFeedbackBoardDTO } from '@proj-manager/shared'
 import { feedbackApi, type UpdateFeedbackBoardPayload } from '@/api/feedback'
 import { useAuthStore } from '@/stores/auth'
 import { useWorkspaceStore } from '@/stores/workspace'
 import { copyText } from '@/utils/clipboard'
+import AppDrawer from '@/components/common/AppDrawer.vue'
 
 const props = defineProps<{
   modelValue: boolean
@@ -203,6 +204,15 @@ async function handleDeleteSection(sectionId: number, sectionName: string) {
   }
 }
 
+function openSharePreview() {
+  if (!shareUrl.value) return
+  window.open(shareUrl.value, '_blank', 'noopener')
+}
+
+function generateRandomPasscode() {
+  form.sharePasscode = String(Math.floor(1000 + Math.random() * 9000))
+}
+
 async function copyShareLink() {
   if (!shareUrl.value) return
   const text = form.sharePasscode.trim()
@@ -378,11 +388,11 @@ async function save() {
 </script>
 
 <template>
-  <el-dialog
+  <AppDrawer
     :model-value="modelValue"
     :title="dialogTitle"
-    width="min(620px, 95vw)"
-    :close-on-click-modal="false"
+    size="md"
+    mode="form"
     @update:model-value="emit('update:modelValue', $event)"
   >
     <el-tabs v-model="activeTab">
@@ -581,7 +591,16 @@ async function save() {
 
           <template v-if="form.shareEnabled">
             <div v-if="shareUrl" class="share-link-box">
-              <div class="text-[11px] font-semibold text-slate-600 mb-1.5">客户专属分享链接</div>
+              <div class="flex items-center justify-between mb-1.5">
+                <span class="text-[11px] font-semibold text-slate-600">客户专属分享链接</span>
+                <button
+                  type="button"
+                  class="text-[11px] text-blue-600 hover:underline inline-flex items-center gap-0.5 bg-transparent border-0 cursor-pointer p-0"
+                  @click="openSharePreview"
+                >
+                  新窗口预览 <el-icon :size="11"><TopRight /></el-icon>
+                </button>
+              </div>
               <div class="flex items-center gap-2">
                 <el-input :model-value="shareUrl" readonly size="small" class="font-mono-code" />
                 <el-button size="small" type="primary" :icon="CopyDocument" @click="copyShareLink">
@@ -605,12 +624,18 @@ async function save() {
 
             <el-form label-position="top">
               <el-form-item label="访问码保护（可选，留空表示凭链接直接查看）">
-                <el-input
-                  v-model="form.sharePasscode"
-                  maxlength="16"
-                  clearable
-                  placeholder="建议设 4~6 位数字或字母，如 8826"
-                />
+                <div class="flex items-center gap-2 w-full">
+                  <el-input
+                    v-model="form.sharePasscode"
+                    maxlength="16"
+                    clearable
+                    placeholder="建议设 4~6 位数字或字母，如 8826"
+                    class="flex-1"
+                  />
+                  <el-button size="small" plain @click="generateRandomPasscode">
+                    随机生成
+                  </el-button>
+                </div>
               </el-form-item>
             </el-form>
 
@@ -657,7 +682,7 @@ async function save() {
         </div>
       </div>
     </template>
-  </el-dialog>
+  </AppDrawer>
 </template>
 
 <style scoped>

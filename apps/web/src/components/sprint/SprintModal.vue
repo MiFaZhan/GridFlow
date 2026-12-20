@@ -4,6 +4,7 @@ import dayjs from 'dayjs'
 import { ElMessage } from 'element-plus'
 import { SPRINT_STATUS_LIST, type SprintDTO, type SprintStatus } from '@proj-manager/shared'
 import { sprintApi } from '@/api'
+import AppDrawer from '@/components/common/AppDrawer.vue'
 
 const props = defineProps<{
   modelValue: boolean
@@ -90,11 +91,11 @@ async function handleSave() {
 </script>
 
 <template>
-  <el-dialog
+  <AppDrawer
     :model-value="modelValue"
     :title="editingSprint ? '编辑迭代' : '新建双周迭代'"
-    width="min(480px, 94vw)"
-    :close-on-click-modal="false"
+    size="sm"
+    mode="form"
     @update:model-value="emit('update:modelValue', $event)"
   >
     <el-form label-position="top">
@@ -148,5 +149,5 @@ async function handleSave() {
         {{ editingSprint ? '保存更改' : '创建迭代' }}
       </el-button>
     </template>
-  </el-dialog>
+  </AppDrawer>
 </template>

@@ -9,7 +9,7 @@ import {
 import { decryptAssetSecret } from '../../lib/crypto.js'
 import { prisma } from '../../lib/prisma.js'
 import { headers, maskedCell } from './importer.js'
-import { domainExpiry, iso, miniExpiry, project, serverExpiry } from './formatters.js'
+import { domainExpiry, domainProjectsInclude, iso, miniExpiry, project, serverExpiry } from './formatters.js'
 
 export async function exportLedger(admin: boolean, full: boolean) {
   const book = new ExcelJS.Workbook()
@@ -24,7 +24,7 @@ export async function exportLedger(admin: boolean, full: boolean) {
       tx.assetService.findMany({ include: { project } }),
       tx.assetMiniProgram.findMany({ include: { project } }),
       tx.assetDomain.findMany({
-        include: { project, cloudAccount: { select: { entityName: true } } },
+        include: { project, domainProjects: domainProjectsInclude, cloudAccount: { select: { entityName: true } } },
         orderBy: [{ syncStatus: 'asc' }, { domainName: 'asc' }]
       }),
       admin ? tx.assetCloudAccount.findMany() : []
@@ -127,6 +127,12 @@ export async function exportLedger(admin: boolean, full: boolean) {
     ])
     overview.addRow(['域名与解析', domains.length])
     domains.forEach((d, i) => {
+      const projectNames =
+        d.domainProjects.length > 0
+          ? d.domainProjects.map((dp) => dp.project.name)
+          : d.project
+            ? [d.project.name]
+            : []
       const row = ds.addRow([
         i + 1,
         d.domainName,
@@ -137,7 +143,7 @@ export async function exportLedger(admin: boolean, full: boolean) {
         iso(d.expireAt),
         d.syncStatus === 'REMOVED' ? '云端已移除' : d.domainStatus || '正常',
         d.isReadOnly ? '已锁定' : '允许修改',
-        d.project?.name,
+        projectNames.join('、') || null,
         d.remark
       ])
       color(row.getCell(7), domainExpiry(d).expireUrgency)

@@ -11,10 +11,15 @@ import {
   Collection,
   Connection,
   DataAnalysis,
+  DataBoard,
+  Document,
   Expand,
   Files,
   Fold,
   FolderOpened,
+  Guide,
+  HomeFilled,
+  Iphone,
   Key,
   Link,
   List,
@@ -23,6 +28,7 @@ import {
   Menu,
   Monitor,
   MostlyCloudy,
+  Notebook,
   Operation,
   Promotion,
   Search,
@@ -31,6 +37,8 @@ import {
   SwitchButton,
   Tickets,
   Tools,
+  TopRight,
+  UploadFilled,
   User
 } from '@element-plus/icons-vue'
 import { ASSET_READ_PERMISSIONS, type PermissionCode } from '@proj-manager/shared'
@@ -48,10 +56,11 @@ interface NavChild {
   label: string
   icon: Component
   permission?: PermissionCode
+  external?: boolean
 }
 
 interface NavGroup {
-  key: 'project' | 'devops' | 'assets' | 'system'
+  key: 'project' | 'devops' | 'release' | 'assets' | 'help' | 'demo' | 'system'
   label: string
   icon: Component
   showYunxiaoStatus?: boolean
@@ -70,7 +79,10 @@ function readSavedGroups(): Record<NavGroup['key'], boolean> {
   const defaults: Record<NavGroup['key'], boolean> = {
     project: true,
     devops: true,
+    release: true,
     assets: true,
+    help: true,
+    demo: true,
     system: true
   }
   try {
@@ -80,7 +92,10 @@ function readSavedGroups(): Record<NavGroup['key'], boolean> {
     return {
       project: typeof parsed.project === 'boolean' ? parsed.project : true,
       devops: typeof parsed.devops === 'boolean' ? parsed.devops : true,
+      release: typeof parsed.release === 'boolean' ? parsed.release : true,
       assets: typeof parsed.assets === 'boolean' ? parsed.assets : true,
+      help: typeof parsed.help === 'boolean' ? parsed.help : true,
+      demo: typeof parsed.demo === 'boolean' ? parsed.demo : true,
       system: typeof parsed.system === 'boolean' ? parsed.system : true
     }
   } catch {
@@ -128,6 +143,20 @@ const navGroups = computed<NavGroup[]>(() => {
       ]
     },
     {
+      key: 'release',
+      label: '版本发布',
+      icon: UploadFilled,
+      children: [
+        {
+          name: 'release-app-updates',
+          path: '/release/app-updates',
+          label: '应用热更新',
+          icon: Iphone,
+          permission: 'release:app:view'
+        }
+      ]
+    },
+    {
       key: 'assets',
       label: '资源台账',
       icon: Coin,
@@ -137,6 +166,25 @@ const navGroups = computed<NavGroup[]>(() => {
         { name: 'assets-miniprograms', path: '/assets/miniprograms', label: '微信小程序', icon: Cellphone, permission: 'asset:miniprogram:view' },
         { name: 'assets-domains', path: '/assets/domains', label: '域名与解析', icon: Link, permission: 'asset:domain:view' },
         { name: 'assets-cloud-accounts', path: '/assets/cloud-accounts', label: '云账号', icon: Key, permission: 'asset:cloud_account:view' }
+      ]
+    },
+    {
+      key: 'help',
+      label: '帮助中心',
+      icon: Notebook,
+      children: [
+        { name: 'help-docs', path: '/help/docs', label: '文档中心', icon: Document, permission: 'help:doc:view' },
+        { name: 'help-releases', path: '/help/releases', label: '发布日志', icon: Tickets, permission: 'help:release:view' },
+        { name: 'help-sites', path: '/help/sites', label: '客户站点', icon: Guide, permission: 'help:site:view' }
+      ]
+    },
+    {
+      key: 'demo',
+      label: '产品演示',
+      icon: DataBoard,
+      children: [
+        { name: 'demo-portal', path: '/demo-portal', label: '演示门户配置', icon: Setting, permission: 'demo:portal:view' },
+        { name: 'public-demo-portal', path: '/demo', label: '打开演示门户', icon: TopRight, permission: 'demo:portal:view', external: true }
       ]
     },
     {
@@ -179,7 +227,11 @@ watch(
   { deep: true }
 )
 
-const activeRouteName = computed(() => navigatingTo.value || String(route.name || ''))
+const activeRouteName = computed(() => {
+  const raw = navigatingTo.value || String(route.name || '')
+  if (raw === 'help-doc-create' || raw === 'help-doc-edit') return 'help-docs'
+  return raw
+})
 const isNavigating = computed(() => Boolean(navigatingTo.value && navigatingTo.value !== route.name))
 
 function isGroupActive(group: NavGroup): boolean {
@@ -279,7 +331,7 @@ function handleLogout() {
   <div class="app-shell">
     <aside class="app-sidebar" :class="{ 'is-collapsed': collapsed }">
       <div class="sidebar-top">
-        <div class="logo-row" @click="router.push('/sprints')">
+        <div class="logo-row" @click="router.push('/workbench')">
           <img :src="gridflowLogo" alt="GridFlow · 格流" class="logo-img" />
           <div v-if="!collapsed" class="logo-text">
             <div class="logo-name">GridFlow · 格流</div>
@@ -323,6 +375,35 @@ function handleLogout() {
       </div>
 
       <nav class="sidebar-nav">
+        <template v-if="!collapsed">
+          <router-link
+            to="/workbench"
+            class="nav-home-item"
+            :class="{ 'is-active': activeRouteName === 'workbench' }"
+            @mouseenter="prefetchRoute('workbench')"
+            @focus="prefetchRoute('workbench')"
+          >
+            <el-icon :size="16" class="nav-home-icon"><HomeFilled /></el-icon>
+            <span class="nav-label">工作台</span>
+          </router-link>
+          <div class="nav-home-divider" />
+        </template>
+        <template v-else>
+          <el-tooltip content="工作台 · 首页概览" placement="right" :show-after="100">
+            <router-link
+              to="/workbench"
+              class="nav-item"
+              :class="{ 'is-active': activeRouteName === 'workbench' }"
+              aria-label="工作台"
+              @mouseenter="prefetchRoute('workbench')"
+              @focus="prefetchRoute('workbench')"
+            >
+              <el-icon :size="17" class="nav-icon"><HomeFilled /></el-icon>
+            </router-link>
+          </el-tooltip>
+          <div class="nav-divider" />
+        </template>
+
         <template v-for="(group, gIdx) in navGroups" :key="group.key">
           <div v-if="collapsed && gIdx > 0" class="nav-divider" />
 
@@ -361,27 +442,39 @@ function handleLogout() {
               :aria-hidden="!openGroups[group.key]"
             >
               <div class="nav-sublist">
-                <router-link
-                  v-for="item in group.children"
-                  :key="item.name"
-                  :to="item.path"
-                  class="nav-subitem"
-                  :class="{ 'is-active': activeRouteName === item.name }"
-                  :tabindex="openGroups[group.key] ? 0 : -1"
-                  @mouseenter="prefetchRoute(item.name)"
-                  @focus="prefetchRoute(item.name)"
-                >
-                  <el-icon :size="15" class="nav-icon"><component :is="item.icon" /></el-icon>
-                  <span class="nav-label">{{ item.label }}</span>
-                  <span
-                    v-if="warning(item.name)?.count"
-                    class="nav-warn-badge font-mono-code"
-                    :class="warning(item.name)?.danger ? 'is-danger' : 'is-warning'"
-                    :title="warning(item.name)?.title"
+                <template v-for="item in group.children" :key="item.name">
+                  <a
+                    v-if="item.external"
+                    :href="item.path"
+                    target="_blank"
+                    rel="noopener"
+                    class="nav-subitem"
+                    :tabindex="openGroups[group.key] ? 0 : -1"
                   >
-                    {{ warning(item.name)?.count }}
-                  </span>
-                </router-link>
+                    <el-icon :size="15" class="nav-icon"><component :is="item.icon" /></el-icon>
+                    <span class="nav-label">{{ item.label }}</span>
+                  </a>
+                  <router-link
+                    v-else
+                    :to="item.path"
+                    class="nav-subitem"
+                    :class="{ 'is-active': activeRouteName === item.name }"
+                    :tabindex="openGroups[group.key] ? 0 : -1"
+                    @mouseenter="prefetchRoute(item.name)"
+                    @focus="prefetchRoute(item.name)"
+                  >
+                    <el-icon :size="15" class="nav-icon"><component :is="item.icon" /></el-icon>
+                    <span class="nav-label">{{ item.label }}</span>
+                    <span
+                      v-if="warning(item.name)?.count"
+                      class="nav-warn-badge font-mono-code"
+                      :class="warning(item.name)?.danger ? 'is-danger' : 'is-warning'"
+                      :title="warning(item.name)?.title"
+                    >
+                      {{ warning(item.name)?.count }}
+                    </span>
+                  </router-link>
+                </template>
               </div>
             </div>
           </div>
@@ -398,7 +491,18 @@ function handleLogout() {
               placement="right"
               :show-after="100"
             >
+              <a
+                v-if="item.external"
+                :href="item.path"
+                target="_blank"
+                rel="noopener"
+                class="nav-item"
+                :aria-label="`${group.label} · ${item.label}`"
+              >
+                <el-icon :size="17" class="nav-icon"><component :is="item.icon" /></el-icon>
+              </a>
               <router-link
+                v-else
                 :to="item.path"
                 class="nav-item"
                 :class="{ 'is-active': activeRouteName === item.name }"
@@ -674,9 +778,59 @@ function handleLogout() {
   overflow-y: auto;
 }
 
+.nav-home-item {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  height: 36px;
+  min-height: 36px;
+  flex-shrink: 0;
+  padding: 0 10px;
+  border-radius: 8px;
+  text-decoration: none;
+  color: var(--text-secondary);
+  font-size: 13px;
+  font-weight: 600;
+  transition:
+    background-color 120ms var(--ease-out-expo),
+    color 120ms var(--ease-out-expo);
+}
+
+.nav-home-item:not(.is-active):hover {
+  background: oklch(0.935 0.012 250);
+  color: var(--text-primary);
+}
+
+.nav-home-item:not(.is-active):hover .nav-home-icon {
+  color: var(--text-primary);
+}
+
+.nav-home-item.is-active {
+  background: var(--brand-soft);
+  color: var(--brand-primary);
+}
+
+.nav-home-icon {
+  flex-shrink: 0;
+  color: var(--text-muted);
+  transition: color 120ms var(--ease-out-expo);
+}
+
+.nav-home-item.is-active .nav-home-icon {
+  color: var(--brand-primary);
+}
+
+.nav-home-divider {
+  height: 1px;
+  flex-shrink: 0;
+  background: var(--border-subtle);
+  margin: 4px 8px;
+}
+
 .nav-group {
   display: flex;
   flex-direction: column;
+  flex-shrink: 0;
   gap: 2px;
 }
 
@@ -828,6 +982,8 @@ function handleLogout() {
   align-items: center;
   justify-content: center;
   height: 38px;
+  min-height: 38px;
+  flex-shrink: 0;
   padding: 0;
   border-radius: 8px;
   text-decoration: none;
@@ -875,6 +1031,7 @@ function handleLogout() {
 
 .nav-divider {
   height: 1px;
+  flex-shrink: 0;
   background: var(--border-subtle);
   margin: 4px 8px;
 }

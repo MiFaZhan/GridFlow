@@ -22,6 +22,7 @@ import { publicFeedbackApi } from '@/api/feedback'
 import RichCellContent from '@/components/common/RichCellContent.vue'
 import RichImageField from '@/components/common/RichImageField.vue'
 import gridflowLogo from '@/assets/gridflow-logo.svg'
+import AppDrawer from '@/components/common/AppDrawer.vue'
 
 const route = useRoute()
 const token = computed(() => String(route.params.token || ''))
@@ -52,6 +53,9 @@ const detailItem = ref<PublicFeedbackItemDTO | null>(null)
 // Submit modal
 const submitVisible = ref(false)
 const submitting = ref(false)
+const uploadingAttachmentCount = ref(0)
+const isAttachmentUploading = computed(() => uploadingAttachmentCount.value > 0)
+const submitRichFieldRef = ref<InstanceType<typeof RichImageField> | null>(null)
 const submitForm = reactive({
   sectionId: null as number | null,
   moduleName: '',
@@ -78,6 +82,12 @@ async function loadPortal(passcode?: string) {
     board.value = res.board ?? null
     items.value = res.items ?? []
     releases.value = res.releases ?? []
+    if (
+      selectedSectionId.value !== 'all' &&
+      !board.value?.sections.some((s) => s.id === selectedSectionId.value)
+    ) {
+      selectedSectionId.value = 'all'
+    }
     if (board.value) {
       document.title = `${board.value.name} · 需求反馈与版本进度`
     }
@@ -113,13 +123,68 @@ async function handleVerifyPasscode() {
   }
 }
 
+interface StatusKpiChip {
+  status: FeedbackStatus | ''
+  label: string
+  count: number
+  countClass: string
+}
+
+const statusKpiChips = computed<StatusKpiChip[]>(() => {
+  const stats = board.value?.stats
+  if (!stats) return []
+
+  const chips: StatusKpiChip[] = [
+    { status: '', label: '全部', count: stats.total, countClass: 'text-slate-900' },
+    { status: 'PENDING', label: '待确认', count: stats.pending, countClass: 'text-amber-600' },
+    { status: 'CONFIRMED', label: '已确认', count: stats.confirmed, countClass: 'text-blue-600' },
+    { status: 'SCHEDULED', label: '已排期', count: stats.scheduled, countClass: 'text-indigo-600' },
+    { status: 'IN_PROGRESS', label: '处理中', count: stats.inProgress, countClass: 'text-sky-700' },
+    { status: 'COMPLETED', label: '已完成', count: stats.completed, countClass: 'text-teal-700' },
+    { status: 'RELEASED', label: '已上线', count: stats.released, countClass: 'text-emerald-700' }
+  ]
+
+  if (stats.deferred > 0 || statusFilter.value === 'DEFERRED') {
+    chips.push({
+      status: 'DEFERRED',
+      label: '暂缓处理',
+      count: stats.deferred,
+      countClass: 'text-slate-500'
+    })
+  }
+  if (stats.rejected > 0 || statusFilter.value === 'REJECTED') {
+    chips.push({
+      status: 'REJECTED',
+      label: '不处理',
+      count: stats.rejected,
+      countClass: 'text-slate-500'
+    })
+  }
+
+  return chips
+})
+
+function isStatusChipActive(status: FeedbackStatus | '') {
+  return status === '' ? !statusFilter.value : statusFilter.value === status
+}
+
+function selectStatusChip(status: FeedbackStatus | '') {
+  const switchingTab = activeTab.value !== 'items'
+  activeTab.value = 'items'
+  if (!status) {
+    statusFilter.value = ''
+    return
+  }
+  statusFilter.value = !switchingTab && statusFilter.value === status ? '' : status
+}
+
 const filteredItems = computed(() => {
   const kw = keyword.value.trim().toLowerCase()
   return items.value.filter((it) => {
     if (selectedSectionId.value !== 'all' && it.sectionId !== selectedSectionId.value) return false
     if (statusFilter.value && it.status !== statusFilter.value) return false
     if (kw) {
-      const hay = `${it.displayCode} ${it.moduleName} ${it.reporterName} ${it.content} ${it.customerReply || ''}`.toLowerCase()
+      const hay = `${it.displayCode} ${it.sectionName || ''} ${it.moduleName} ${it.reporterName} ${it.content} ${it.customerReply || ''}`.toLowerCase()
       if (!hay.includes(kw)) return false
     }
     return true
@@ -140,14 +205,28 @@ function openSubmitModal() {
   submitForm.type = 'REQ'
   submitForm.priority = 'P1'
   submitForm.content = ''
+  uploadingAttachmentCount.value = 0
+  submitRichFieldRef.value?.clearFailedUploads()
   submitVisible.value = true
+}
+
+function handleRichUploadingChange(_uploading: boolean, count: number) {
+  uploadingAttachmentCount.value = count
 }
 
 function uploadPublicImage(file: File) {
   return publicFeedbackApi.uploadImage(token.value, file, activePasscode.value || undefined)
 }
 
+function uploadPublicFile(file: File) {
+  return publicFeedbackApi.uploadFile(token.value, file, activePasscode.value || undefined)
+}
+
 async function handlePublicSubmit() {
+  if (isAttachmentUploading.value || submitRichFieldRef.value?.isUploading) {
+    ElMessage.warning('附件仍在上传中，请稍候完成后再提交')
+    return
+  }
   if (!submitForm.reporterName.trim()) {
     ElMessage.warning('请填写您的姓名或科室')
     return
@@ -276,58 +355,15 @@ onMounted(() => {
 
           <div class="pub-kpi-strip">
             <button
+              v-for="chip in statusKpiChips"
+              :key="chip.status || 'ALL'"
               type="button"
               class="kpi-chip"
-              :class="{ 'is-active': statusFilter === '' }"
-              @click="statusFilter = ''"
+              :class="{ 'is-active': isStatusChipActive(chip.status) }"
+              @click="selectStatusChip(chip.status)"
             >
-              <span>全部</span>
-              <b class="font-mono-code text-slate-900">{{ board.stats.total }}</b>
-            </button>
-            <button
-              type="button"
-              class="kpi-chip"
-              :class="{ 'is-active': statusFilter === 'PENDING' }"
-              @click="statusFilter = statusFilter === 'PENDING' ? '' : 'PENDING'"
-            >
-              <span>待确认</span>
-              <b class="font-mono-code text-amber-600">{{ board.stats.pending }}</b>
-            </button>
-            <button
-              type="button"
-              class="kpi-chip"
-              :class="{ 'is-active': statusFilter === 'CONFIRMED' }"
-              @click="statusFilter = statusFilter === 'CONFIRMED' ? '' : 'CONFIRMED'"
-            >
-              <span>已确认</span>
-              <b class="font-mono-code text-blue-600">{{ board.stats.confirmed + board.stats.scheduled }}</b>
-            </button>
-            <button
-              type="button"
-              class="kpi-chip"
-              :class="{ 'is-active': statusFilter === 'IN_PROGRESS' }"
-              @click="statusFilter = statusFilter === 'IN_PROGRESS' ? '' : 'IN_PROGRESS'"
-            >
-              <span>处理中</span>
-              <b class="font-mono-code text-sky-700">{{ board.stats.inProgress }}</b>
-            </button>
-            <button
-              type="button"
-              class="kpi-chip"
-              :class="{ 'is-active': statusFilter === 'COMPLETED' }"
-              @click="statusFilter = statusFilter === 'COMPLETED' ? '' : 'COMPLETED'"
-            >
-              <span>已完成</span>
-              <b class="font-mono-code text-teal-700">{{ board.stats.completed }}</b>
-            </button>
-            <button
-              type="button"
-              class="kpi-chip"
-              :class="{ 'is-active': statusFilter === 'RELEASED' }"
-              @click="statusFilter = statusFilter === 'RELEASED' ? '' : 'RELEASED'"
-            >
-              <span>已上线</span>
-              <b class="font-mono-code text-emerald-700">{{ board.stats.released }}</b>
+              <span>{{ chip.label }}</span>
+              <b class="font-mono-code" :class="chip.countClass">{{ chip.count }}</b>
             </button>
 
             <div class="ml-auto flex items-center gap-2 text-xs text-slate-500">
@@ -375,7 +411,14 @@ onMounted(() => {
             <el-option v-for="s in board.sections" :key="s.id" :label="s.name" :value="s.id" />
           </el-select>
 
-          <el-select v-model="statusFilter" size="small" clearable placeholder="全部状态" class="w-28">
+          <el-select
+            v-model="statusFilter"
+            size="small"
+            clearable
+            value-on-clear=""
+            placeholder="全部状态"
+            class="w-28"
+          >
             <el-option v-for="st in FEEDBACK_STATUS_LIST" :key="st.value" :label="st.label" :value="st.value" />
           </el-select>
 
@@ -493,9 +536,14 @@ onMounted(() => {
                   <span v-else class="text-xs text-slate-300">—</span>
                 </td>
                 <td class="pm-grid-cell">
-                  <div v-if="item.customerReply" class="text-xs text-slate-700 line-clamp-2">
-                    {{ formatRichTextSummary(item.customerReply, 80) }}
-                  </div>
+                  <RichCellContent
+                    v-if="item.customerReply"
+                    :content="item.customerReply"
+                    compact
+                    :max-lines="2"
+                    :max-thumbs="2"
+                    :max-files="2"
+                  />
                   <span v-else class="text-xs text-slate-300">—</span>
                 </td>
               </tr>
@@ -537,11 +585,12 @@ onMounted(() => {
       </footer>
     </div>
 
-    <!-- Read-only Detail Modal -->
-    <el-dialog
+    <!-- Read-only Detail Drawer -->
+    <AppDrawer
       v-model="detailVisible"
       :title="`反馈详情 · ${detailItem?.displayCode || ''}`"
-      width="min(620px, 94vw)"
+      size="md"
+      lock-scroll
     >
       <div v-if="detailItem" class="space-y-4">
         <div class="flex flex-wrap items-center gap-2">
@@ -583,14 +632,15 @@ onMounted(() => {
           <RichImageField :model-value="detailItem.customerReply" readonly />
         </div>
       </div>
-    </el-dialog>
+    </AppDrawer>
 
-    <!-- Public Submit Modal -->
-    <el-dialog
+    <!-- Public Submit Drawer -->
+    <AppDrawer
       v-model="submitVisible"
       :title="`提交新反馈 · ${board?.name || ''}`"
-      width="min(600px, 94vw)"
-      :close-on-click-modal="false"
+      size="md"
+      mode="form"
+      lock-scroll
     >
       <el-form label-position="top">
         <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -625,22 +675,30 @@ onMounted(() => {
 
         <el-form-item label="需求 / 问题描述" required>
           <RichImageField
+            ref="submitRichFieldRef"
             v-model="submitForm.content"
             :rows="5"
             :upload-enabled="Boolean(board?.imageUploadEnabled)"
             :custom-upload="uploadPublicImage"
-            placeholder="请尽量写清操作路径、期望效果或报错现象；支持直接粘贴截图..."
+            :custom-file-upload="uploadPublicFile"
+            placeholder="请尽量写清操作路径、期望效果或报错现象；支持粘贴截图或上传 Word / PDF / MD 等附件..."
+            @uploading-change="handleRichUploadingChange"
           />
         </el-form-item>
       </el-form>
 
       <template #footer>
         <el-button @click="submitVisible = false">取消</el-button>
-        <el-button type="primary" :loading="submitting" @click="handlePublicSubmit">
-          提交反馈
+        <el-button
+          type="primary"
+          :loading="submitting"
+          :disabled="submitting || isAttachmentUploading"
+          @click="handlePublicSubmit"
+        >
+          {{ isAttachmentUploading ? '附件上传中...' : '提交反馈' }}
         </el-button>
       </template>
-    </el-dialog>
+    </AppDrawer>
   </div>
 </template>
 

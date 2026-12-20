@@ -9,6 +9,7 @@ import type {
   YunxiaoUserProfileDTO
 } from '@proj-manager/shared'
 import { yunxiaoApi } from '@/api'
+import AppDrawer from '@/components/common/AppDrawer.vue'
 
 const props = defineProps<{
   modelValue: boolean
@@ -170,7 +171,7 @@ async function handleSave() {
 </script>
 
 <template>
-  <el-dialog v-model="visible" :title="dialogTitle" width="min(540px, 94vw)" :close-on-click-modal="false" destroy-on-close>
+  <AppDrawer v-model="visible" :title="dialogTitle" size="sm" mode="form">
     <div class="bind-guide">
       <div class="bind-guide-head">
         <span class="font-semibold text-slate-800">30 秒获取云效个人访问令牌（PAT）</span>
@@ -275,7 +276,7 @@ async function handleSave() {
       <el-button @click="visible = false">取消</el-button>
       <el-button type="primary" :loading="saving" @click="handleSave">验证并保存绑定</el-button>
     </template>
-  </el-dialog>
+  </AppDrawer>
 </template>
 
 <style scoped>

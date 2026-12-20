@@ -108,6 +108,10 @@ export const WORK_ITEM_INCLUDE = {
         }
       }
     }
+  },
+  logs: {
+    where: { action: 'CREATE_FROM_FEEDBACK' },
+    select: { id: true }
   }
 } satisfies Prisma.WorkItemInclude
 
@@ -154,6 +158,7 @@ export function formatWorkItem(item: WorkItemWithRelations) {
     createdById: item.createdById,
     createdAt: item.createdAt.toISOString(),
     updatedAt: item.updatedAt.toISOString(),
-    ...(feedbackRefs.length > 0 ? { feedbackRefs } : {})
+    ...(feedbackRefs.length > 0 ? { feedbackRefs } : {}),
+    ...((item.logs?.length ?? 0) > 0 ? { createdFromFeedback: true } : {})
   }
 }

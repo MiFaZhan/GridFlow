@@ -4,7 +4,10 @@ import { ElMessage } from 'element-plus'
 import { Delete, Link, Plus, Search } from '@element-plus/icons-vue'
 import {
   feedbackTypeToWorkItemType,
+  formatRichTextSummary,
   getStatusMeta,
+  mergeAttachmentsIntoRichText,
+  parseRichContent,
   WORK_ITEM_PRIORITY_LIST,
   WORK_ITEM_TYPE_LIST,
   type CustomerFeedbackBoardDTO,
@@ -16,6 +19,9 @@ import {
 import { workItemApi } from '@/api'
 import { feedbackApi, type ConvertTaskPayload } from '@/api/feedback'
 import { useWorkspaceStore } from '@/stores/workspace'
+import RichCellContent from '@/components/common/RichCellContent.vue'
+import RichImageField from '@/components/common/RichImageField.vue'
+import AppDrawer from '@/components/common/AppDrawer.vue'
 
 const props = defineProps<{
   modelValue: boolean
@@ -62,6 +68,19 @@ function resolveDefaultProjectId(): number {
   )
 }
 
+const inheritedNoteAttachmentCount = computed(
+  () => parseRichContent(props.item?.internalNote).attachments.length
+)
+
+function buildDefaultTaskRemark(idx: number): string {
+  const it = props.item
+  if (!it) return ''
+  const base = `来源客户反馈：${it.boardName} ${it.displayCode}（提出人：${it.reporterName || '客户'}）`
+  if (idx !== 0) return base
+  const noteAttachments = parseRichContent(it.internalNote).attachments
+  return noteAttachments.length > 0 ? mergeAttachmentsIntoRichText(base, noteAttachments) : base
+}
+
 function makeDefaultTask(idx = 0): DraftTaskRow {
   const it = props.item
   return {
@@ -73,7 +92,7 @@ function makeDefaultTask(idx = 0): DraftTaskRow {
     priority: it?.priority || 'P1',
     ownerId: null,
     sprintId: workspace.activeSprint?.id ?? null,
-    remark: ''
+    remark: buildDefaultTaskRemark(idx)
   }
 }
 
@@ -180,11 +199,11 @@ async function handleLinkExisting(workItem: WorkItemDTO) {
 </script>
 
 <template>
-  <el-dialog
+  <AppDrawer
     :model-value="modelValue"
     :title="`转入研发 / 关联需求 · ${item?.displayCode || ''}`"
-    width="min(780px, 95vw)"
-    :close-on-click-modal="false"
+    size="lg"
+    mode="form"
     @update:model-value="emit('update:modelValue', $event)"
   >
     <div v-if="item" class="origin-quote">
@@ -194,7 +213,12 @@ async function handleLinkExisting(workItem: WorkItemDTO) {
         <span v-if="item.reporterName" class="text-slate-500">提出人：{{ item.reporterName }}</span>
         <span v-if="item.sectionName" class="text-slate-500">专题：{{ item.sectionName }}</span>
       </div>
-      <div class="text-xs text-slate-700 leading-relaxed line-clamp-3">{{ item.content }}</div>
+      <div class="mt-1">
+        <RichCellContent :content="item.content" :max-lines="3" :max-thumbs="4" :max-files="3" />
+      </div>
+      <div v-if="inheritedNoteAttachmentCount > 0" class="text-[11px] text-indigo-700 mt-1.5">
+        已自动将内部备注中的 {{ inheritedNoteAttachmentCount }} 个附件带入下方研发需求备注，可按需调整。
+      </div>
     </div>
 
     <el-tabs v-model="activeTab" class="mt-3">
@@ -216,7 +240,7 @@ async function handleLinkExisting(workItem: WorkItemDTO) {
             </el-button>
           </div>
 
-          <div class="space-y-3 max-h-[46vh] overflow-y-auto pr-1">
+          <div class="space-y-3">
             <div v-for="(task, idx) in tasks" :key="task.key" class="task-card">
               <div class="flex items-center justify-between mb-2">
                 <span class="text-xs font-semibold text-slate-700">
@@ -274,14 +298,24 @@ async function handleLinkExisting(workItem: WorkItemDTO) {
                 </div>
               </div>
 
-              <div>
-                <div class="field-lbl">研发需求描述 *</div>
-                <el-input
-                  v-model="task.description"
-                  type="textarea"
-                  :rows="2"
-                  placeholder="可直接沿用客户反馈或提炼为清晰的研发实现描述"
-                />
+              <div class="space-y-2.5">
+                <div>
+                  <div class="field-lbl">研发需求描述 *</div>
+                  <RichImageField
+                    v-model="task.description"
+                    :rows="2"
+                    placeholder="可直接沿用客户反馈或提炼为清晰的研发实现描述，支持粘贴截图与文档附件..."
+                  />
+                </div>
+                <div>
+                  <div class="field-lbl">补充备注（支持截图与 Word / PDF / MD 等附件）</div>
+                  <RichImageField
+                    :model-value="task.remark || ''"
+                    :rows="2"
+                    placeholder="补充需求文档、接口规范或上线注意事项..."
+                    @update:model-value="(v) => (task.remark = v)"
+                  />
+                </div>
               </div>
             </div>
           </div>
@@ -314,7 +348,7 @@ async function handleLinkExisting(workItem: WorkItemDTO) {
             <el-button size="small" type="primary" :loading="searching" @click="runSearch">搜索</el-button>
           </div>
 
-          <div v-loading="searching" class="max-h-[42vh] overflow-y-auto divide-y divide-slate-100 border border-slate-200 rounded-lg">
+          <div v-loading="searching" class="divide-y divide-slate-100 border border-slate-200 rounded-lg overflow-hidden">
             <div v-if="searchResults.length === 0" class="py-8 text-center text-xs text-slate-400">
               未搜索到匹配的研发需求
             </div>
@@ -341,7 +375,9 @@ async function handleLinkExisting(workItem: WorkItemDTO) {
                     {{ getStatusMeta(wi.status).label }}
                   </span>
                 </div>
-                <div class="text-xs text-slate-700 truncate mt-0.5">{{ wi.description }}</div>
+                <div class="text-xs text-slate-700 truncate mt-0.5">
+                  {{ formatRichTextSummary(wi.description, 120) }}
+                </div>
               </div>
               <el-button
                 v-if="alreadyLinkedIds.has(wi.id)"
@@ -373,7 +409,7 @@ async function handleLinkExisting(workItem: WorkItemDTO) {
         确认创建并关联 ({{ tasks.length }})
       </el-button>
     </template>
-  </el-dialog>
+  </AppDrawer>
 </template>
 
 <style scoped>

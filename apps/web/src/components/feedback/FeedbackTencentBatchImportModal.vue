@@ -15,6 +15,7 @@ import { feedbackApi } from '@/api/feedback'
 import { useAuthStore } from '@/stores/auth'
 import { useWorkspaceStore } from '@/stores/workspace'
 import TencentDocsAuthBar from './TencentDocsAuthBar.vue'
+import AppDrawer from '@/components/common/AppDrawer.vue'
 
 interface EditableBatchDoc {
   raw: TencentDocsBatchAnalyzeDocDTO
@@ -66,6 +67,7 @@ const tencentConfigured = ref(false)
 const conflictStrategy = ref<'skip' | 'overwrite'>('skip')
 const authBarRef = ref<InstanceType<typeof TencentDocsAuthBar> | null>(null)
 const editableDocs = ref<EditableBatchDoc[]>([])
+const batchImportId = ref<string | undefined>(undefined)
 
 watch(
   () => props.modelValue,
@@ -74,6 +76,7 @@ watch(
       step.value = 1
       rawLinksText.value = ''
       editableDocs.value = []
+      batchImportId.value = undefined
       conflictStrategy.value = 'skip'
     } else {
       authBarRef.value?.stopPolling()
@@ -130,6 +133,7 @@ async function handleAnalyze() {
   analyzing.value = true
   try {
     const res = await feedbackApi.analyzeTencentDocsBatch({ text: rawLinksText.value })
+    batchImportId.value = res.importId
     editableDocs.value = res.docs.map((doc) => {
       const canCreateNew = canManageBoards.value
       const mode: 'create' | 'append' = doc.matchedBoard || !canCreateNew ? 'append' : 'create'
@@ -166,6 +170,7 @@ async function handleAnalyze() {
 }
 
 async function handleCommit() {
+  if (committing.value) return
   const picked = selectedDocs.value
   if (picked.length === 0) {
     ElMessage.warning('请至少勾选一份解析成功的腾讯文档')
@@ -235,7 +240,7 @@ async function handleCommit() {
 
   committing.value = true
   try {
-    const res = await feedbackApi.commitTencentDocsBatch(payloads)
+    const res = await feedbackApi.commitTencentDocsBatch(payloads, batchImportId.value)
     const parts: string[] = []
     if (res.totalBoardsCreated > 0) parts.push(`新建 ${res.totalBoardsCreated} 个客户反馈本`)
     if (res.totalBoardsUpdated > 0) parts.push(`同步 ${res.totalBoardsUpdated} 个已有本`)
@@ -254,16 +259,15 @@ async function handleCommit() {
 </script>
 
 <template>
-  <el-dialog
+  <AppDrawer
     :model-value="modelValue"
     :title="
       canManageBoards
         ? '腾讯文档链接一键智能导入（支持多链接批量建本）'
         : '腾讯文档链接一键智能导入（追加同步至已有客户本）'
     "
-    width="min(980px, 96vw)"
-    top="5vh"
-    :close-on-click-modal="false"
+    size="xl"
+    mode="form"
     @update:model-value="emit('update:modelValue', $event)"
   >
     <!-- Step 1: Auth + Paste Links -->
@@ -339,7 +343,7 @@ async function handleCommit() {
         当前账号未授予「维护客户产线与专题」权限，仅可将解析结果追加同步到已有客户反馈本（无法自动新建产线）。
       </div>
 
-      <div class="space-y-2.5 max-h-[56vh] overflow-y-auto pr-1">
+      <div class="space-y-2.5">
         <div
           v-for="doc in editableDocs"
           :key="doc.raw.fileId"
@@ -528,7 +532,7 @@ async function handleCommit() {
                 </div>
               </div>
 
-              <el-table :data="docFilteredItems(doc).slice(0, 40)" size="small" max-height="220" border>
+              <el-table :data="docFilteredItems(doc).slice(0, 40)" size="small" max-height="320" border>
                 <el-table-column label="专题" prop="sectionName" width="110" show-overflow-tooltip />
                 <el-table-column label="模块" prop="moduleName" width="90" show-overflow-tooltip />
                 <el-table-column label="提出人" prop="reporterName" width="80" show-overflow-tooltip />
@@ -592,7 +596,7 @@ async function handleCommit() {
         一键确认导入 ({{ selectedDocs.length }} 份文档 · {{ totalSelectedItems }} 条)
       </el-button>
     </template>
-  </el-dialog>
+  </AppDrawer>
 </template>
 
 <style scoped>

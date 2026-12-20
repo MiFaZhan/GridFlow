@@ -15,12 +15,14 @@ import {
   User
 } from '@element-plus/icons-vue'
 import {
+  formatRichTextSummary,
   getSprintStatusMeta,
   getStatusMeta,
   WORK_ITEM_PRIORITY_LIST,
   WORK_ITEM_STATUS_LIST,
   WORK_ITEM_TYPE_LIST,
   type CarryOverRecordDTO,
+  type ReturnWorkItemsToFeedbackResult,
   type SprintDTO,
   type WorkItemDTO,
   type WorkItemPriority,
@@ -266,10 +268,48 @@ async function loadItems() {
   }
 }
 
+function getQueryString(key: string): string | null {
+  const raw = route.query[key]
+  const val = Array.isArray(raw) ? raw[0] : raw
+  return typeof val === 'string' && val.trim() ? val.trim() : null
+}
+
 function getQuerySprintId(): number | null {
-  const raw = Array.isArray(route.query.sprintId) ? route.query.sprintId[0] : route.query.sprintId
+  const raw = getQueryString('sprintId')
   const parsed = Number(raw)
   return Number.isInteger(parsed) && parsed > 0 ? parsed : null
+}
+
+function applyRouteFilterQuery() {
+  const onlyMine = getQueryString('onlyMine')
+  if (onlyMine === '1' || onlyMine === 'true') {
+    filters.onlyMine = true
+  }
+  const carriedOver = getQueryString('carriedOver')
+  if (carriedOver === '1' || carriedOver === 'true') {
+    filters.onlyCarriedOver = true
+  }
+  const status = getQueryString('status')
+  if (status && WORK_ITEM_STATUS_LIST.some((s) => s.value === status)) {
+    filters.statuses = [status as WorkItemStatus]
+  }
+  const priority = getQueryString('priority')
+  if (priority && WORK_ITEM_PRIORITY_LIST.some((p) => p.value === priority)) {
+    filters.priorities = [priority as WorkItemPriority]
+  }
+  const projectId = Number(getQueryString('projectId'))
+  if (Number.isInteger(projectId) && projectId > 0) {
+    filters.projectIds = [projectId]
+  }
+  const ownerId = getQueryString('ownerId')
+  if (ownerId === 'unassigned') {
+    filters.ownerIds = ['unassigned']
+  } else if (ownerId) {
+    const parsedOwner = Number(ownerId)
+    if (Number.isInteger(parsedOwner) && parsedOwner > 0) {
+      filters.ownerIds = [parsedOwner]
+    }
+  }
 }
 
 watch(
@@ -320,6 +360,7 @@ watch(
 )
 
 onMounted(async () => {
+  applyRouteFilterQuery()
   if (!workspace.loaded) {
     await workspace.refreshAll()
   }
@@ -362,6 +403,20 @@ function handleItemDeleted(ids: number[]) {
   const idSet = new Set(ids)
   items.value = items.value.filter((i) => !idSet.has(i.id))
   workspace.refreshSprints()
+}
+
+function handleItemReturnedToFeedback(result: ReturnWorkItemsToFeedbackResult) {
+  if (result.deletedWorkItemIds.length > 0) {
+    const idSet = new Set(result.deletedWorkItemIds)
+    items.value = items.value.filter((i) => !idSet.has(i.id))
+    if (activeItem.value && idSet.has(activeItem.value.id)) {
+      activeItem.value = null
+    }
+  }
+  workspace.refreshSprints()
+  if (result.unlinkedWorkItemIds.length > 0) {
+    void loadItems()
+  }
 }
 
 function openCreateSprint() {
@@ -591,7 +646,7 @@ function clearFilters() {
         <div class="flex flex-wrap gap-2">
           <div v-for="rec in carryOutRecords" :key="rec.id" class="carry-snapshot-chip">
             <span class="font-mono-code text-[11px] text-amber-700">{{ rec.workItemCode }}</span>
-            <span class="text-xs text-slate-700 truncate max-w-xs">{{ rec.workItemDescription }}</span>
+            <span class="text-xs text-slate-700 truncate max-w-xs">{{ formatRichTextSummary(rec.workItemDescription, 80) }}</span>
             <span class="text-[11px] text-amber-800">
               → {{ rec.toSprintName }}（{{ getStatusMeta(rec.statusAtCarry).label }}）
             </span>
@@ -812,6 +867,7 @@ function clearFilters() {
       :item="activeItem"
       :readonly="isSprintReadonly"
       @updated="handleItemUpdated"
+      @returned-to-feedback="handleItemReturnedToFeedback"
     />
     <SprintModal
       v-model="sprintModalVisible"

@@ -61,19 +61,35 @@ apiClient.interceptors.response.use(
     }
 
     const status = error.response?.status
-    const message = error.response?.data?.message || error.message || '请求失败，请稍后重试'
+    const payload = error.response?.data as { message?: string; code?: string; requestId?: string } | undefined
+    const message = payload?.message || error.message || '请求失败，请稍后重试'
+    const requestId = payload?.requestId
+
+    if (status && status >= 500 && requestId) {
+      console.error('[API Error]', {
+        status,
+        code: payload?.code,
+        requestId,
+        url: error.config?.url
+      })
+    }
 
     if (
       status === 401 &&
       !window.location.pathname.startsWith('/login') &&
-      !window.location.pathname.startsWith('/share/')
+      !window.location.pathname.startsWith('/share/') &&
+      !window.location.pathname.startsWith('/r/') &&
+      window.location.pathname !== '/demo' &&
+      !window.location.pathname.startsWith('/demo/')
     ) {
       localStorage.removeItem('pm_token')
       localStorage.removeItem('pm_user')
       ElMessage.warning(message)
       window.location.href = '/login'
     } else if (status !== 401 && !error.config?.silentError) {
-      ElMessage.error(message)
+      const displayMsg =
+        status && status >= 500 && requestId ? `${message}（追踪号：${requestId}）` : message
+      ElMessage.error(displayMsg)
     }
 
     return Promise.reject(error)

@@ -1,10 +1,10 @@
+import { randomInt } from 'node:crypto'
 import type { FastifyInstance } from 'fastify'
 import bcrypt from 'bcryptjs'
 import { z } from 'zod'
 import { hasAnyPermission } from '@proj-manager/shared'
-import { prisma } from '../../lib/prisma.js'
+import { prisma as defaultPrisma } from '../../lib/prisma.js'
 import { formatUser } from '../../lib/formatters.js'
-import { resolveInitialMemberPassword } from '../../config/env.js'
 import { nameToFullPinyinUsername } from '../../lib/pinyin.js'
 import {
   countActiveSuperAdminsExcluding,
@@ -43,7 +43,29 @@ const resetPasswordSchema = z.object({
   password: z.string().min(6, '新密码至少 6 位').optional()
 })
 
-export async function userRoutes(app: FastifyInstance) {
+const PWD_UPPER = 'ABCDEFGHJKLMNPQRSTUVWXYZ'
+const PWD_LOWER = 'abcdefghijkmnpqrstuvwxyz'
+const PWD_DIGITS = '23456789'
+const PWD_ALL = PWD_UPPER + PWD_LOWER + PWD_DIGITS
+
+/** 生成 12 位高强度易辨识随机临时密码（不含 0/O/1/l/I 等易混字符，必含大小写与数字） */
+export function generateTemporaryPassword(length = 12): string {
+  const chars = [
+    PWD_UPPER[randomInt(PWD_UPPER.length)],
+    PWD_LOWER[randomInt(PWD_LOWER.length)],
+    PWD_DIGITS[randomInt(PWD_DIGITS.length)]
+  ]
+  while (chars.length < Math.max(8, length)) {
+    chars.push(PWD_ALL[randomInt(PWD_ALL.length)])
+  }
+  for (let i = chars.length - 1; i > 0; i--) {
+    const j = randomInt(i + 1)
+    ;[chars[i], chars[j]] = [chars[j], chars[i]]
+  }
+  return chars.join('')
+}
+
+export async function userRoutes(app: FastifyInstance, prisma = defaultPrisma) {
   const canManageUsers = { preHandler: [app.requirePermission('system:user:manage')] }
 
   app.get('/api/users', { preHandler: [app.authenticate] }, async (request) => {
@@ -117,7 +139,7 @@ export async function userRoutes(app: FastifyInstance) {
       return reply.code(403).send({ message: '仅超级管理员可为新成员分配超级管理员角色' })
     }
 
-    const rawPassword = parsed.data.password || resolveInitialMemberPassword()
+    const rawPassword = parsed.data.password || generateTemporaryPassword()
     const passwordHash = await bcrypt.hash(rawPassword, 10)
     const user = await prisma.$transaction(async (tx) => {
       const created = await tx.user.create({
@@ -284,7 +306,7 @@ export async function userRoutes(app: FastifyInstance) {
       return reply.code(403).send({ message: '仅超级管理员可重置超级管理员密码' })
     }
 
-    const nextPwd = parsed.data.password || resolveInitialMemberPassword()
+    const nextPwd = parsed.data.password || generateTemporaryPassword()
     const passwordHash = await bcrypt.hash(nextPwd, 10)
     await prisma.user.update({ where: { id }, data: { passwordHash } })
     return { message: '密码已重置', newPassword: nextPwd }

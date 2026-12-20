@@ -41,6 +41,7 @@ import { copyText } from '@/utils/clipboard'
 import { useAuthStore } from '@/stores/auth'
 import YunxiaoBindDialog from '@/components/yunxiao/YunxiaoBindDialog.vue'
 import YunxiaoUnboundState from '@/components/yunxiao/YunxiaoUnboundState.vue'
+import AppDrawer from '@/components/common/AppDrawer.vue'
 
 const auth = useAuthStore()
 
@@ -1316,27 +1317,29 @@ onUnmounted(() => {
               </template>
             </el-table-column>
 
-            <el-table-column label="操作" :width="canTriggerDeploy ? 265 : 185" align="right">
+            <el-table-column label="操作" :width="canTriggerDeploy ? 265 : 185">
               <template #default="{ row }">
-                <el-button
-                  v-if="canTriggerDeploy"
-                  type="primary"
-                  size="small"
-                  :icon="VideoPlay"
-                  @click="openTriggerDialog(row)"
-                >
-                  部署运行
-                </el-button>
-                <el-button size="small" :icon="List" @click="openRunsDrawer(row)">运行记录</el-button>
-                <a
-                  :href="row.webUrl"
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  class="el-button el-button--small el-button--primary is-link ml-1"
-                  style="text-decoration: none"
-                >
-                  云效
-                </a>
+                <div class="asset-action-group deploy-action-group">
+                  <el-button
+                    v-if="canTriggerDeploy"
+                    type="primary"
+                    size="small"
+                    :icon="VideoPlay"
+                    @click="openTriggerDialog(row)"
+                  >
+                    部署运行
+                  </el-button>
+                  <el-button size="small" :icon="List" @click="openRunsDrawer(row)">运行记录</el-button>
+                  <a
+                    :href="row.webUrl"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    class="el-button el-button--small el-button--primary is-link"
+                    style="text-decoration: none"
+                  >
+                    云效
+                  </a>
+                </div>
               </template>
             </el-table-column>
           </el-table>
@@ -1355,13 +1358,12 @@ onUnmounted(() => {
       </section>
     </div>
 
-    <!-- Trigger Pipeline Dialog -->
-    <el-dialog
+    <!-- Trigger Pipeline Drawer -->
+    <AppDrawer
       v-model="triggerDialogVisible"
       :title="`触发部署 · ${triggerTarget?.name || ''}`"
-      width="min(600px, 94vw)"
-      :close-on-click-modal="false"
-      destroy-on-close
+      size="md"
+      mode="form"
     >
       <div v-loading="loadingTriggerDetail">
         <el-alert
@@ -1479,7 +1481,7 @@ onUnmounted(() => {
           :content="triggerDisabledReason"
           placement="top"
         >
-          <span class="inline-block ml-2">
+          <span class="inline-block">
             <el-button
               :type="isProdPipeline ? 'danger' : 'primary'"
               :icon="VideoPlay"
@@ -1492,13 +1494,12 @@ onUnmounted(() => {
           </span>
         </el-tooltip>
       </template>
-    </el-dialog>
+    </AppDrawer>
 
     <!-- Run History & Live Stages/Logs Drawer -->
-    <el-drawer
+    <AppDrawer
       v-model="runsDrawerVisible"
-      size="min(860px, 95vw)"
-      destroy-on-close
+      size="lg"
       :title="activePipeline ? `流水线运行记录 · ${activePipeline.name}` : '流水线运行记录'"
     >
       <template v-if="activePipeline">
@@ -1636,20 +1637,22 @@ onUnmounted(() => {
                 </span>
               </template>
             </el-table-column>
-            <el-table-column label="操作" width="110" align="right">
+            <el-table-column label="操作" width="110">
               <template #default="{ row }">
-                <el-button
-                  v-if="canTriggerDeploy && (row.status === 'RUNNING' || row.status === 'WAITING')"
-                  link
-                  type="danger"
-                  size="small"
-                  :icon="VideoPause"
-                  :loading="stoppingRunId === row.pipelineRunId"
-                  @click.stop="handleStopRun(row.pipelineRunId)"
-                >
-                  终止
-                </el-button>
-                <el-button link type="primary" size="small" @click.stop="selectRun(row)">详情</el-button>
+                <div class="asset-action-group">
+                  <el-button
+                    v-if="canTriggerDeploy && (row.status === 'RUNNING' || row.status === 'WAITING')"
+                    link
+                    type="danger"
+                    size="small"
+                    :icon="VideoPause"
+                    :loading="stoppingRunId === row.pipelineRunId"
+                    @click.stop="handleStopRun(row.pipelineRunId)"
+                  >
+                    终止
+                  </el-button>
+                  <el-button link type="primary" size="small" @click.stop="selectRun(row)">详情</el-button>
+                </div>
               </template>
             </el-table-column>
           </el-table>
@@ -1932,7 +1935,7 @@ onUnmounted(() => {
           </div>
         </div>
       </template>
-    </el-drawer>
+    </AppDrawer>
 
     <!-- Fullscreen Dark Log Modal -->
     <el-dialog
@@ -1941,6 +1944,7 @@ onUnmounted(() => {
       append-to-body
       :show-close="true"
       class="log-fullscreen-dialog"
+      modal-class="pm-overlay-backdrop"
       :title="`终端日志 · ${activePipeline?.name || ''} #${selectedRunId} · ${activeJob?.name || ''}`"
     >
       <div class="log-fullscreen-shell">
@@ -2407,6 +2411,10 @@ onUnmounted(() => {
 
 .pipeline-name-btn:hover {
   text-decoration: underline;
+}
+
+.deploy-action-group {
+  gap: 8px;
 }
 
 .status-pill {

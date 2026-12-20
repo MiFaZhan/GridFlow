@@ -28,6 +28,7 @@ RUN pnpm build
 
 FROM base AS runner
 ENV NODE_ENV=production
+RUN apk add --no-cache font-noto-cjk
 
 COPY --from=builder /app/package.json /app/pnpm-workspace.yaml /app/pnpm-lock.yaml ./
 COPY --from=builder /app/packages/shared/package.json ./packages/shared/

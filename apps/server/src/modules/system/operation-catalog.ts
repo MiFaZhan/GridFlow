@@ -49,8 +49,10 @@ const CATALOG: Record<string, OperationMeta> = {
   'POST /api/work-items/batch-create': { module: '需求', action: '批量新增需求' },
   'POST /api/work-items/batch-update': { module: '需求', action: '批量修改需求' },
   'POST /api/work-items/batch-delete': { module: '需求', action: '批量删除需求' },
+  'POST /api/work-items/return-to-feedback': { module: '需求', action: '退回客户反馈池' },
   'POST /api/work-items/reorder': { module: '需求', action: '调整需求排序' },
   'POST /api/storage/upload-image': { module: '需求', action: '上传图片' },
+  'POST /api/storage/upload-file': { module: '需求', action: '上传附件' },
 
   // 迭代 / 项目
   'POST /api/sprints': { module: '迭代', action: '新增迭代' },
@@ -72,6 +74,10 @@ const CATALOG: Record<string, OperationMeta> = {
   'PATCH /api/assets/servers/:id': { module: '资源台账', action: '修改服务器' },
   'DELETE /api/assets/servers/:id': { module: '资源台账', action: '删除服务器' },
   'POST /api/assets/servers/:id/reveal': { module: '资源台账', action: '查看服务器密码' },
+  'PUT /api/assets/servers/:id/logs/credential': { module: '资源台账', action: '保存服务器个人 SSH 凭据' },
+  'DELETE /api/assets/servers/:id/logs/credential': { module: '资源台账', action: '清除服务器个人 SSH 凭据' },
+  'POST /api/assets/servers/:id/logs/tail': { module: '资源台账', action: '查看服务器在线日志' },
+  'GET /api/assets/servers/:id/logs/stream': { module: '资源台账', action: '实时跟踪服务器日志' },
   'POST /api/assets/services': { module: '资源台账', action: '新增服务' },
   'PATCH /api/assets/services/:id': { module: '资源台账', action: '修改服务' },
   'DELETE /api/assets/services/:id': { module: '资源台账', action: '删除服务' },
@@ -99,6 +105,55 @@ const CATALOG: Record<string, OperationMeta> = {
   'PATCH /api/assets/domains/:id/records/:recordId': { module: '资源台账', action: '修改解析记录' },
   'DELETE /api/assets/domains/:id/records/:recordId': { module: '资源台账', action: '删除解析记录' },
   'PATCH /api/assets/domains/:id/records/:recordId/status': { module: '资源台账', action: '启停解析记录' },
+
+  // 帮助中心
+  'PUT /api/help/settings': { module: '帮助中心', action: '修改帮助中心公开域名配置' },
+  'POST /api/help/sites': { module: '帮助中心', action: '新增客户帮助站点' },
+  'PATCH /api/help/sites/:id': { module: '帮助中心', action: '修改客户帮助站点' },
+  'POST /api/help/sites/:id/rotate-token': { module: '帮助中心', action: '重置客户帮助链接' },
+  'DELETE /api/help/sites/:id': { module: '帮助中心', action: '删除客户帮助站点' },
+  'POST /api/help/sites/batch': { module: '帮助中心', action: '批量操作客户帮助站点' },
+  'POST /api/help/categories': { module: '帮助中心', action: '新增帮助文档栏目' },
+  'PATCH /api/help/categories/:id': { module: '帮助中心', action: '修改帮助文档栏目' },
+  'POST /api/help/categories/reorder': { module: '帮助中心', action: '调整文档栏目树排序' },
+  'DELETE /api/help/categories/:id': { module: '帮助中心', action: '删除帮助文档栏目' },
+  'POST /api/help/docs': { module: '帮助中心', action: '新增帮助文档' },
+  'PATCH /api/help/docs/:id': { module: '帮助中心', action: '编辑帮助文档' },
+  'POST /api/help/docs/:id/publish': { module: '帮助中心', action: '发布帮助文档' },
+  'POST /api/help/docs/:id/archive': { module: '帮助中心', action: '归档帮助文档' },
+  'DELETE /api/help/docs/:id': { module: '帮助中心', action: '删除帮助文档' },
+  'POST /api/help/docs/batch': { module: '帮助中心', action: '批量操作帮助文档' },
+  'POST /api/help/docs/fix-broken-links': { module: '帮助中心', action: '批量修复文档历史相对链接' },
+  'POST /api/help/media/upload-image': { module: '帮助中心', action: '上传帮助文档图片' },
+  'POST /api/help/media/video-presign': { module: '帮助中心', action: '申请视频直传签名' },
+  'POST /api/help/media/upload-video': { module: '帮助中心', action: '上传帮助文档视频' },
+  'POST /api/help/releases': { module: '帮助中心', action: '新增版本发布日志' },
+  'PATCH /api/help/releases/:id': { module: '帮助中心', action: '编辑版本发布日志' },
+  'DELETE /api/help/releases/:id': { module: '帮助中心', action: '删除版本发布日志' },
+  'POST /api/help/releases/batch': { module: '帮助中心', action: '批量操作版本发布日志' },
+
+  // 产品演示
+  'POST /api/demo-portal/products': { module: '产品演示', action: '新增演示产品线' },
+  'PUT /api/demo-portal/products/:code': { module: '产品演示', action: '修改演示产品线配置' },
+  'DELETE /api/demo-portal/products/:code': { module: '产品演示', action: '删除演示产品线' },
+  'PUT /api/demo-portal/company': { module: '产品演示', action: '更新公司简介与联系信息' },
+  'PUT /api/demo-portal/security': { module: '产品演示', action: '更新演示门户安全与告警配置' },
+  'POST /api/demo-portal/upload': { module: '产品演示', action: '上传演示门户小程序码/画册' },
+  'POST /api/demo-portal/health/run': { module: '产品演示', action: '手动执行演示环境探活' },
+  'POST /api/demo-portal/webhook/test': { module: '产品演示', action: '测试演示告警 Webhook' },
+
+  // 版本发布（应用热更新）
+  'POST /api/app-release/apps': { module: '版本发布', action: '新增热更新应用' },
+  'PATCH /api/app-release/apps/:id': { module: '版本发布', action: '修改热更新应用' },
+  'DELETE /api/app-release/apps/:id': { module: '版本发布', action: '删除热更新应用' },
+  'POST /api/app-release/packages': { module: '版本发布', action: '新建应用版本包' },
+  'PATCH /api/app-release/packages/:id': { module: '版本发布', action: '修改应用版本包与灰度策略' },
+  'POST /api/app-release/packages/:id/publish': { module: '版本发布', action: '发布应用版本包' },
+  'POST /api/app-release/packages/:id/disable': { module: '版本发布', action: '停用应用版本包' },
+  'POST /api/app-release/packages/:id/rollback': { module: '版本发布', action: '回滚应用版本包' },
+  'POST /api/app-release/packages/:id/archive': { module: '版本发布', action: '归档应用版本包' },
+  'DELETE /api/app-release/packages/:id': { module: '版本发布', action: '删除应用版本包' },
+  'POST /api/app-release/upload-package': { module: '版本发布', action: '上传应用安装包至 OBS' },
 
   // 云效
   'POST /api/yunxiao/flow/pipelines/:pipelineId/runs': { module: '云效', action: '触发部署' },
@@ -139,8 +194,12 @@ const CATALOG: Record<string, OperationMeta> = {
 
 const WRITE_METHODS = new Set(['POST', 'PUT', 'PATCH', 'DELETE'])
 
-/** 不进操作日志的路由：登录单独记录在登录日志 */
-const EXCLUDED = new Set(['POST /api/auth/login'])
+/** 不进操作日志的路由：登录与人机验证单独记录在登录日志 */
+const EXCLUDED = new Set([
+  'POST /api/auth/login',
+  'POST /api/auth/captcha/challenge',
+  'POST /api/auth/captcha/verify'
+])
 
 /**
  * 判断一次请求是否需要记录：所有写操作 + 对照表中登记的敏感读操作（如导出）。

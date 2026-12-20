@@ -1,4 +1,5 @@
 import type { FastifyInstance } from 'fastify'
+import type { Prisma } from '@prisma/client'
 import { z } from 'zod'
 import {
   ASSET_DOMAIN_SOURCE_LIST,
@@ -15,6 +16,7 @@ import { dateString, fail } from './schema.js'
 import {
   domainDTO,
   domainInclude,
+  domainProjectsInclude,
   isWarning,
   parseDnsServers,
   recordAssetAudit
@@ -62,6 +64,7 @@ const manualDomainCreateSchema = z.object({
     .transform((s) => s.toLowerCase().replace(/\.+$/, '')),
   cloudAccountId: z.number().int().positive().nullish(),
   projectId: z.number().int().positive().nullish(),
+  projectIds: z.array(z.number().int().positive()).max(100).optional(),
   expireAt: dateString.nullish(),
   isReadOnly: z.boolean().default(false),
   remark: z.string().max(8000).nullish()
@@ -70,10 +73,44 @@ const manualDomainCreateSchema = z.object({
 const domainPatchSchema = z.object({
   cloudAccountId: z.number().int().positive().nullish(),
   projectId: z.number().int().positive().nullish(),
+  projectIds: z.array(z.number().int().positive()).max(100).optional(),
   expireAt: dateString.nullish(),
   isReadOnly: z.boolean().optional(),
   remark: z.string().max(8000).nullish()
 })
+
+export function resolveDomainProjectIdsInput(input: {
+  projectId?: number | null
+  projectIds?: number[]
+}): number[] | undefined {
+  if (input.projectIds !== undefined) {
+    return [...new Set(input.projectIds)]
+  }
+  if (input.projectId !== undefined) {
+    return input.projectId ? [input.projectId] : []
+  }
+  return undefined
+}
+
+async function validateDomainProjects(tx: Prisma.TransactionClient, projectIds: number[]) {
+  if (projectIds.length === 0) return []
+  const rows = await tx.project.findMany({
+    where: { id: { in: projectIds } },
+    select: { id: true, name: true },
+    orderBy: [{ sortOrder: 'asc' }, { id: 'asc' }]
+  })
+  if (rows.length !== projectIds.length) {
+    fail(400, '所选关联项目不存在或已被删除，请刷新页面后重试')
+  }
+  return rows
+}
+
+function sameIdSet(a: number[], b: number[]): boolean {
+  if (a.length !== b.length) return false
+  const sa = [...a].sort((x, y) => x - y)
+  const sb = [...b].sort((x, y) => x - y)
+  return sa.every((v, i) => v === sb[i])
+}
 
 const dnsRecordInputSchema = z.object({
   rr: z.string().trim().min(1, '请填写主机记录').max(128),
@@ -152,11 +189,12 @@ function extractAccountCreds(account: {
   }
 }
 
-async function resolveManagedDomain(domainId: number, forWrite: boolean) {
-  const domain = await prisma.assetDomain.findUnique({
+async function resolveManagedDomain(domainId: number, forWrite: boolean, db: typeof prisma = prisma) {
+  const domain = await db.assetDomain.findUnique({
     where: { id: domainId },
     include: {
       project: { select: { id: true, name: true } },
+      domainProjects: domainProjectsInclude,
       cloudAccount: true
     }
   })
@@ -359,8 +397,8 @@ async function syncSingleAccount(account: {
   }
 }
 
-async function getMultiAccountDomainSet(): Promise<Set<string>> {
-  const rows = await prisma.assetDomain.findMany({
+async function getMultiAccountDomainSet(db: typeof prisma = prisma): Promise<Set<string>> {
+  const rows = await db.assetDomain.findMany({
     where: { syncStatus: 'ACTIVE' },
     select: { domainName: true }
   })
@@ -385,7 +423,7 @@ function summarizeRecordSnapshot(r: Pick<AlidnsRecordItem, 'rr' | 'type' | 'valu
   }
 }
 
-export function registerDomainRoutes(app: FastifyInstance) {
+export function registerDomainRoutes(app: FastifyInstance, db: typeof prisma = prisma) {
   const canViewDomain = { preHandler: [app.requirePermission('asset:domain:view')] }
   const canManageDomain = { preHandler: [app.requirePermission('asset:domain:manage')] }
   const canManageDns = { preHandler: [app.requirePermission('asset:dns:manage')] }
@@ -532,26 +570,40 @@ export function registerDomainRoutes(app: FastifyInstance) {
       })
       .parse(req.query)
 
+    const andConditions: Prisma.AssetDomainWhereInput[] = []
+    if (q.projectId) {
+      andConditions.push({
+        OR: [
+          { domainProjects: { some: { projectId: q.projectId } } },
+          { AND: [{ domainProjects: { none: {} } }, { projectId: q.projectId }] }
+        ]
+      })
+    }
+    if (q.keyword) {
+      andConditions.push({
+        OR: [
+          { domainName: { contains: q.keyword } },
+          { remark: { contains: q.keyword } },
+          { cloudAccount: { entityName: { contains: q.keyword } } },
+          { domainProjects: { some: { project: { name: { contains: q.keyword } } } } },
+          { project: { name: { contains: q.keyword } } }
+        ]
+      })
+    }
+
     const [rows, multiSet] = await Promise.all([
-      prisma.assetDomain.findMany({
+      db.assetDomain.findMany({
         where: {
           cloudAccountId:
             q.cloudAccountId === 'MANUAL' ? null : typeof q.cloudAccountId === 'number' ? q.cloudAccountId : undefined,
-          projectId: q.projectId,
           source: q.source,
           syncStatus: q.syncStatus,
-          OR: q.keyword
-            ? [
-                { domainName: { contains: q.keyword } },
-                { remark: { contains: q.keyword } },
-                { cloudAccount: { entityName: { contains: q.keyword } } }
-              ]
-            : undefined
+          ...(andConditions.length > 0 ? { AND: andConditions } : {})
         },
         include: domainInclude,
         orderBy: [{ syncStatus: 'asc' }, { expireAt: 'asc' }, { domainName: 'asc' }]
       }),
-      getMultiAccountDomainSet()
+      getMultiAccountDomainSet(db)
     ])
 
     const urgencyRank: Record<string, number> = {
@@ -583,7 +635,7 @@ export function registerDomainRoutes(app: FastifyInstance) {
   // 6) 手工新增域名（仅管理员）
   app.post('/domains', canManageDomain, async (req) => {
     const p = manualDomainCreateSchema.parse(req.body)
-    return prisma.$transaction(async (tx) => {
+    return db.$transaction(async (tx) => {
       if (p.cloudAccountId) {
         const exist = await tx.assetDomain.findUnique({
           where: { cloudAccountId_domainName: { cloudAccountId: p.cloudAccountId, domainName: p.domainName } }
@@ -596,20 +648,30 @@ export function registerDomainRoutes(app: FastifyInstance) {
         if (exist) fail(409, `手工登记列表中已存在域名 ${p.domainName}`)
       }
 
+      const projectIds = resolveDomainProjectIdsInput(p) ?? []
+      const projects = await validateDomainProjects(tx, projectIds)
+
       const row = await tx.assetDomain.create({
         data: {
           domainName: p.domainName,
           cloudAccountId: p.cloudAccountId ?? null,
-          projectId: p.projectId ?? null,
+          projectId: projects[0]?.id ?? null,
           expireAt: p.expireAt ? new Date(p.expireAt) : null,
           isReadOnly: p.isReadOnly,
           remark: p.remark ?? null,
           source: 'MANUAL',
           syncStatus: 'ACTIVE',
-          provider: '阿里云'
+          provider: '阿里云',
+          ...(projects.length > 0
+            ? { domainProjects: { create: projects.map((proj) => ({ projectId: proj.id })) } }
+            : {})
         }
       })
-      await recordAssetAudit(tx, req.user.id, 'DOMAIN', row.id, row.domainName, 'CREATE', '手工登记域名')
+      const detail =
+        projects.length > 0
+          ? `手工登记域名；关联项目：${projects.map((proj) => proj.name).join('、')}`
+          : '手工登记域名'
+      await recordAssetAudit(tx, req.user.id, 'DOMAIN', row.id, row.domainName, 'CREATE', detail)
       return { id: row.id }
     })
   })
@@ -618,15 +680,42 @@ export function registerDomainRoutes(app: FastifyInstance) {
   app.patch('/domains/:id', canManageDomain, async (req) => {
     const id = idParam(req.params)
     const p = domainPatchSchema.parse(req.body)
-    return prisma.$transaction(async (tx) => {
-      const existing = await tx.assetDomain.findUniqueOrThrow({ where: { id } })
-      const data: Record<string, unknown> = {}
-      if (p.projectId !== undefined) data.projectId = p.projectId
+    return db.$transaction(async (tx) => {
+      const existing = await tx.assetDomain.findUniqueOrThrow({
+        where: { id },
+        include: { domainProjects: { select: { projectId: true } } }
+      })
+      const data: Prisma.AssetDomainUpdateInput = {}
+      const nextProjectIds = resolveDomainProjectIdsInput(p)
+      let projectAuditNote: string | null = null
+
+      if (nextProjectIds !== undefined) {
+        const nextProjects = await validateDomainProjects(tx, nextProjectIds)
+        const prevIds =
+          existing.domainProjects.length > 0
+            ? existing.domainProjects.map((dp) => dp.projectId)
+            : existing.projectId
+              ? [existing.projectId]
+              : []
+        const primaryId = nextProjects[0]?.id ?? null
+        data.project = primaryId ? { connect: { id: primaryId } } : { disconnect: true }
+        data.domainProjects = {
+          deleteMany: {},
+          create: nextProjects.map((proj) => ({ projectId: proj.id }))
+        }
+        if (!sameIdSet(prevIds, nextProjects.map((proj) => proj.id))) {
+          projectAuditNote =
+            nextProjects.length > 0
+              ? `更新关联项目：${nextProjects.map((proj) => proj.name).join('、')}`
+              : '清空关联项目'
+        }
+      }
+
       if (p.remark !== undefined) data.remark = p.remark
       if (p.isReadOnly !== undefined) data.isReadOnly = p.isReadOnly
       if (p.expireAt !== undefined) data.expireAt = p.expireAt ? new Date(p.expireAt) : null
       if (p.cloudAccountId !== undefined && existing.source === 'MANUAL') {
-        data.cloudAccountId = p.cloudAccountId
+        data.cloudAccount = p.cloudAccountId ? { connect: { id: p.cloudAccountId } } : { disconnect: true }
       }
 
       const row = await tx.assetDomain.update({ where: { id }, data })
@@ -634,8 +723,8 @@ export function registerDomainRoutes(app: FastifyInstance) {
       if (p.isReadOnly !== undefined && p.isReadOnly !== existing.isReadOnly) {
         notes.push(`单域名只读锁：${p.isReadOnly ? '已开启' : '已解除'}`)
       }
-      if (p.projectId !== undefined && p.projectId !== existing.projectId) {
-        notes.push('更新关联项目')
+      if (projectAuditNote) {
+        notes.push(projectAuditNote)
       }
       if (p.expireAt !== undefined) {
         notes.push(`到期时间=${p.expireAt || '清空'}`)
@@ -656,7 +745,7 @@ export function registerDomainRoutes(app: FastifyInstance) {
   // 8) 删除域名台账记录（仅管理员，仅删本地台账，不影响阿里云）
   app.delete('/domains/:id', canManageDomain, async (req) => {
     const id = idParam(req.params)
-    await prisma.$transaction(async (tx) => {
+    await db.$transaction(async (tx) => {
       const row = await tx.assetDomain.delete({ where: { id } })
       await recordAssetAudit(
         tx,

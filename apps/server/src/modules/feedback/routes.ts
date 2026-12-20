@@ -4,6 +4,7 @@ import type { Prisma } from '@prisma/client'
 import dayjs from 'dayjs'
 import { z } from 'zod'
 import {
+  canManageAllWorkItems,
   feedbackTypeToWorkItemType,
   formatFeedbackDisplayCode,
   formatRichTextSummary,
@@ -11,6 +12,8 @@ import {
   getFeedbackStatusMeta,
   getFeedbackTypeMeta,
   hasPermission,
+  mergeAttachmentsIntoRichText,
+  parseRichContent,
   type CustomerFeedbackBoardDTO,
   type CustomerFeedbackBoardStatsDTO,
   type CustomerFeedbackItemDTO,
@@ -27,13 +30,17 @@ import {
   type WorkItemPriority,
   type WorkItemStatus
 } from '@proj-manager/shared'
-import { prisma } from '../../lib/prisma.js'
-import { generateUniqueWorkItemCode } from '../../lib/code-gen.js'
+import { prisma as defaultPrisma } from '../../lib/prisma.js'
+import { allocateWorkItemCodes } from '../../lib/code-gen.js'
 import { formatDateOnly, formatWorkItem, WORK_ITEM_INCLUDE } from '../../lib/formatters.js'
 import { nameToFullPinyinUsername } from '../../lib/pinyin.js'
 import { clientIp } from '../../lib/request-meta.js'
 import { HuaweiObsError } from '../storage/huawei-obs.js'
-import { isPrimaryObsReady, uploadImageBufferToPrimaryObs } from '../storage/routes.js'
+import {
+  isPrimaryObsReady,
+  uploadAttachmentBufferToPrimaryObs,
+  uploadImageBufferToPrimaryObs
+} from '../storage/routes.js'
 import { notifyDingTalkPublicFeedback } from './dingtalk.js'
 import {
   analyzeFeedbackSheets,
@@ -42,6 +49,12 @@ import {
   deriveBoardNameFromDocTitle,
   parseFeedbackExcelBuffer
 } from './excel.js'
+import { HttpError } from '../../lib/errors.js'
+import { runWithImportReceipt } from '../../lib/idempotency.js'
+import { lockSprints } from '../sprints/locks.js'
+import { projectSortAllocator } from '../work-items/service.js'
+import { assertFeedbackReferences, loadReleaseItems } from './ownership.js'
+import { findLeakedInternalAttachments, sanitizePublicCustomerReply } from './attachment-guard.js'
 import { syncFeedbackStatusById } from './sync.js'
 import {
   clearTencentDocsToken,
@@ -179,14 +192,16 @@ const updateFeedbackItemSchema = z.object({
 
 const batchUpdateFeedbackSchema = z.object({
   ids: z.array(z.number().int().positive()).min(1, '请选择要操作的反馈'),
-  data: z.object({
-    sectionId: z.number().int().positive().nullable().optional(),
-    priority: feedbackPriorityEnum.optional(),
-    type: feedbackTypeEnum.optional(),
-    status: feedbackStatusEnum.optional(),
-    plannedReleaseHint: z.string().trim().max(120).nullable().optional(),
-    customerReply: z.string().trim().nullable().optional()
-  })
+  data: z
+    .object({
+      sectionId: z.number().int().positive().nullable().optional(),
+      priority: feedbackPriorityEnum.optional(),
+      type: feedbackTypeEnum.optional(),
+      status: feedbackStatusEnum.optional(),
+      plannedReleaseHint: z.string().trim().max(120).nullable().optional(),
+      customerReply: z.string().trim().nullable().optional()
+    })
+    .refine((d) => Object.values(d).some((v) => v !== undefined), '请至少指定一个要修改的字段')
 })
 
 const convertFeedbackSchema = z.object({
@@ -256,6 +271,7 @@ const importReleaseSchema = z.object({
 })
 
 const importCommitSchema = z.object({
+  importId: z.string().uuid().optional(),
   conflictStrategy: z.enum(['skip', 'overwrite']).default('skip'),
   externalDocUrl: z.string().trim().max(512).nullable().optional(),
   items: z.array(importItemSchema),
@@ -280,6 +296,7 @@ const tencentDocsBatchAnalyzeSchema = z.object({
 })
 
 const tencentDocsBatchCommitSchema = z.object({
+  importId: z.string().uuid().optional(),
   boards: z
     .array(
       z.object({
@@ -310,8 +327,8 @@ const publicSubmitSchema = z.object({
 
 const FEEDBACK_ITEM_INCLUDE = {
   board: { select: { id: true, name: true, code: true, color: true } },
-  section: { select: { id: true, name: true } },
-  release: { select: { id: true, version: true } },
+  section: { select: { id: true, boardId: true, name: true } },
+  release: { select: { id: true, boardId: true, version: true } },
   createdBy: { select: { id: true, realName: true } },
   workItemLinks: {
     orderBy: { createdAt: 'asc' as const },
@@ -348,8 +365,8 @@ function formatFeedbackItem(item: FeedbackItemWithRel): CustomerFeedbackItemDTO 
     boardName: item.board.name,
     boardCode: item.board.code,
     boardColor: item.board.color,
-    sectionId: item.sectionId,
-    sectionName: item.section?.name ?? null,
+    sectionId: item.section?.boardId === item.boardId ? item.section.id : null,
+    sectionName: item.section?.boardId === item.boardId ? item.section.name : null,
     seqNo: item.seqNo,
     displayCode: formatFeedbackDisplayCode(item.board.code, item.seqNo),
     moduleName: item.moduleName,
@@ -365,8 +382,8 @@ function formatFeedbackItem(item: FeedbackItemWithRel): CustomerFeedbackItemDTO 
     estimatedDays: item.estimatedDays !== null ? Number(item.estimatedDays) : null,
     customerReply: item.customerReply,
     internalNote: item.internalNote,
-    releaseId: item.releaseId,
-    releaseVersion: item.release?.version ?? null,
+    releaseId: item.release?.boardId === item.boardId ? item.release.id : null,
+    releaseVersion: item.release?.boardId === item.boardId ? item.release.version : null,
     source: item.source,
     closedAt: item.closedAt ? item.closedAt.toISOString() : null,
     sortOrder: item.sortOrder,
@@ -399,8 +416,8 @@ function toPublicFeedbackItem(item: FeedbackItemWithRel): PublicFeedbackItemDTO 
     id: item.id,
     seqNo: item.seqNo,
     displayCode: formatFeedbackDisplayCode(item.board.code, item.seqNo),
-    sectionId: item.sectionId,
-    sectionName: item.section?.name ?? null,
+    sectionId: item.section?.boardId === item.boardId ? item.section.id : null,
+    sectionName: item.section?.boardId === item.boardId ? item.section.name : null,
     moduleName: item.moduleName,
     reporterName: item.reporterName,
     reportedAt: formatDateOnly(item.reportedAt),
@@ -409,9 +426,9 @@ function toPublicFeedbackItem(item: FeedbackItemWithRel): PublicFeedbackItemDTO 
     priority: item.priority,
     status: item.status,
     plannedReleaseHint: item.plannedReleaseHint,
-    customerReply: item.customerReply,
-    releaseId: item.releaseId,
-    releaseVersion: item.release?.version ?? null,
+    customerReply: sanitizePublicCustomerReply(item.customerReply, item.internalNote),
+    releaseId: item.release?.boardId === item.boardId ? item.release.id : null,
+    releaseVersion: item.release?.boardId === item.boardId ? item.release.version : null,
     createdAt: item.createdAt.toISOString(),
     updatedAt: item.updatedAt.toISOString()
   }
@@ -515,11 +532,15 @@ function suggestBoardCode(name: string): string {
   return base
 }
 
-async function ensureUniqueBoardCode(rawCode: string, excludeId?: number): Promise<string> {
+async function ensureUniqueBoardCode(
+  db: Prisma.TransactionClient | typeof defaultPrisma,
+  rawCode: string,
+  excludeId?: number
+): Promise<string> {
   const clean = rawCode.replace(/[^a-zA-Z0-9_-]/g, '').toUpperCase().slice(0, 24) || 'CUST'
   let candidate = clean
   for (let i = 1; i <= 50; i++) {
-    const exists = await prisma.customerFeedbackBoard.findFirst({
+    const exists = await db.customerFeedbackBoard.findFirst({
       where: { code: candidate, ...(excludeId ? { id: { not: excludeId } } : {}) },
       select: { id: true }
     })
@@ -554,7 +575,11 @@ function checkPublicRateLimit(key: string, maxRequests: number, windowMs: number
   return true
 }
 
-export async function feedbackRoutes(app: FastifyInstance) {
+export async function feedbackRoutes(
+  app: FastifyInstance,
+  prisma = defaultPrisma,
+  checkObsReady = isPrimaryObsReady
+) {
   const canViewFeedback = { preHandler: [app.requirePermission('feedback:view')] }
   const canSubmitFeedback = {
     preHandler: [app.requireAnyPermission(['feedback:submit', 'feedback:review'], '客户反馈操作')]
@@ -596,7 +621,7 @@ export async function feedbackRoutes(app: FastifyInstance) {
     let confirmedUnlinkedCount = 0
     for (const r of rows) {
       if (r.status === 'PENDING') pendingCount++
-      else if (r.status === 'CONFIRMED' && r._count.workItemLinks === 0) confirmedUnlinkedCount++
+      else if (r.status === 'CONFIRMED') confirmedUnlinkedCount++
     }
 
     return {
@@ -726,7 +751,7 @@ export async function feedbackRoutes(app: FastifyInstance) {
       return reply.code(403).send({ message: '当前账号缺少「对外免登录分享配置」权限，无法在创建时开启对外分享' })
     }
 
-    const code = await ensureUniqueBoardCode(d.code?.trim() || suggestBoardCode(d.name))
+    const code = await ensureUniqueBoardCode(prisma, d.code?.trim() || suggestBoardCode(d.name))
     const maxSort = await prisma.customerFeedbackBoard.aggregate({ _max: { sortOrder: true } })
     const shareToken = canConfigureShare && d.shareEnabled ? generateShareToken() : null
 
@@ -852,7 +877,7 @@ export async function feedbackRoutes(app: FastifyInstance) {
 
     let nextCode = existing.code
     if (d.code !== undefined) {
-      nextCode = await ensureUniqueBoardCode(d.code, id)
+      nextCode = await ensureUniqueBoardCode(prisma, d.code, id)
     }
 
     const nextShareEnabled = d.shareEnabled !== undefined ? d.shareEnabled : existing.shareEnabled
@@ -1220,7 +1245,18 @@ export async function feedbackRoutes(app: FastifyInstance) {
     const board = await prisma.customerFeedbackBoard.findUnique({ where: { id: d.boardId } })
     if (!board) return reply.code(404).send({ message: '客户反馈本不存在' })
 
+    if (canReview && d.customerReply) {
+      const leaked = findLeakedInternalAttachments(d.customerReply, [d.internalNote])
+      if (leaked.length > 0) {
+        return reply.code(400).send({
+          code: 'INTERNAL_ATTACHMENT_FORBIDDEN_IN_PUBLIC_REPLY',
+          message: '对外答复中不能包含内部备注附件或受限内部链接，请重新上传对外附件后再保存'
+        })
+      }
+    }
+
     const created = await prisma.$transaction(async (tx) => {
+      await assertFeedbackReferences(tx, d.boardId, d)
       const maxAgg = await tx.customerFeedbackItem.aggregate({
         where: { boardId: d.boardId },
         _max: { seqNo: true, sortOrder: true }
@@ -1280,7 +1316,19 @@ export async function feedbackRoutes(app: FastifyInstance) {
     const board = await prisma.customerFeedbackBoard.findUnique({ where: { id: boardId } })
     if (!board) return reply.code(404).send({ message: '客户反馈本不存在' })
 
+    if (canReview) {
+      for (const r of rows) {
+        if (r.customerReply && findLeakedInternalAttachments(r.customerReply, [r.internalNote]).length > 0) {
+          return reply.code(400).send({
+            code: 'INTERNAL_ATTACHMENT_FORBIDDEN_IN_PUBLIC_REPLY',
+            message: '批量创建的对外答复中不能包含内部备注附件或受限内部链接，请调整后重试'
+          })
+        }
+      }
+    }
+
     const created = await prisma.$transaction(async (tx) => {
+      await assertFeedbackReferences(tx, boardId, { sectionId })
       const maxAgg = await tx.customerFeedbackItem.aggregate({
         where: { boardId },
         _max: { seqNo: true, sortOrder: true }
@@ -1384,6 +1432,21 @@ export async function feedbackRoutes(app: FastifyInstance) {
       }
     }
 
+    const nextCustomerReply = d.customerReply !== undefined ? d.customerReply || null : existing.customerReply
+    const nextInternalNote = d.internalNote !== undefined ? d.internalNote || null : existing.internalNote
+    if (d.customerReply !== undefined && nextCustomerReply) {
+      const leaked = findLeakedInternalAttachments(nextCustomerReply, [
+        existing.internalNote,
+        nextInternalNote
+      ])
+      if (leaked.length > 0) {
+        return reply.code(400).send({
+          code: 'INTERNAL_ATTACHMENT_FORBIDDEN_IN_PUBLIC_REPLY',
+          message: '对外答复中不能包含内部备注附件或受限内部链接，请重新上传对外附件后再保存'
+        })
+      }
+    }
+
     const updateData: Prisma.CustomerFeedbackItemUncheckedUpdateInput = {}
     if (d.sectionId !== undefined) updateData.sectionId = d.sectionId
     if (d.moduleName !== undefined) updateData.moduleName = d.moduleName
@@ -1409,8 +1472,9 @@ export async function feedbackRoutes(app: FastifyInstance) {
     }
 
     const updated = await prisma.$transaction(async (tx) => {
+      await assertFeedbackReferences(tx, existing.boardId, d)
       const next = await tx.customerFeedbackItem.update({
-        where: { id },
+        where: { id, boardId: existing.boardId },
         data: updateData,
         include: FEEDBACK_ITEM_INCLUDE
       })
@@ -1502,21 +1566,69 @@ export async function feedbackRoutes(app: FastifyInstance) {
       return reply.code(400).send({ message: parsed.error.issues[0]?.message || '参数有误' })
     }
     const { ids, data } = parsed.data
-    const existingList = await prisma.customerFeedbackItem.findMany({
-      where: { id: { in: ids } },
-      select: { id: true, status: true, closedAt: true }
-    })
+    const uniqueIds = Array.from(new Set(ids))
+    const { results, updatedCount } = await prisma.$transaction(async (tx) => {
+      const existingList = await tx.customerFeedbackItem.findMany({
+        where: { id: { in: uniqueIds } },
+        include: FEEDBACK_ITEM_INCLUDE
+      })
+      if (existingList.length !== uniqueIds.length) {
+        throw new HttpError(409, 'FEEDBACK_CHANGED', '部分反馈已不存在，请刷新后重试')
+      }
+      if (data.sectionId != null) {
+        const boards = new Set(existingList.map(item => item.boardId))
+        if (boards.size !== 1) throw new HttpError(409, 'MIXED_BOARDS', '不同反馈本不能共用一个专题')
+        await assertFeedbackReferences(tx, existingList[0].boardId, data)
+      }
 
-    const updated = await prisma.$transaction(async (tx) => {
-      const results: FeedbackItemWithRel[] = []
+      if (data.customerReply !== undefined && data.customerReply) {
+        for (const item of existingList) {
+          if (findLeakedInternalAttachments(data.customerReply, [item.internalNote]).length > 0) {
+            throw new HttpError(
+              400,
+              'INTERNAL_ATTACHMENT_FORBIDDEN_IN_PUBLIC_REPLY',
+              '批量设置的对外答复中不能包含内部备注附件或受限内部链接，请调整后重试'
+            )
+          }
+        }
+      }
+
+      const items: FeedbackItemWithRel[] = []
+      const logs: Prisma.CustomerFeedbackLogCreateManyInput[] = []
+      let changedCount = 0
+
       for (const item of existingList) {
         const patch: Prisma.CustomerFeedbackItemUncheckedUpdateInput = {}
-        if (data.sectionId !== undefined) patch.sectionId = data.sectionId
-        if (data.priority !== undefined) patch.priority = data.priority
-        if (data.type !== undefined) patch.type = data.type
-        if (data.plannedReleaseHint !== undefined) patch.plannedReleaseHint = data.plannedReleaseHint || null
-        if (data.customerReply !== undefined) patch.customerReply = data.customerReply || null
-        if (data.status !== undefined) {
+        const changedFields: string[] = []
+
+        if (data.sectionId !== undefined && (item.sectionId ?? null) !== data.sectionId) {
+          patch.sectionId = data.sectionId
+          changedFields.push('sectionId')
+        }
+        if (data.priority !== undefined && item.priority !== data.priority) {
+          patch.priority = data.priority
+          changedFields.push('priority')
+        }
+        if (data.type !== undefined && item.type !== data.type) {
+          patch.type = data.type
+          changedFields.push('type')
+        }
+        if (data.plannedReleaseHint !== undefined) {
+          const nextHint = data.plannedReleaseHint || null
+          if ((item.plannedReleaseHint ?? null) !== nextHint) {
+            patch.plannedReleaseHint = nextHint
+            changedFields.push('plannedReleaseHint')
+          }
+        }
+        if (data.customerReply !== undefined) {
+          const nextReply = data.customerReply || null
+          if ((item.customerReply ?? null) !== nextReply) {
+            patch.customerReply = nextReply
+            changedFields.push('customerReply')
+          }
+        }
+        const statusChanged = data.status !== undefined && item.status !== data.status
+        if (statusChanged && data.status !== undefined) {
           patch.status = data.status
           patch.closedAt =
             data.status === 'RELEASED' || data.status === 'REJECTED'
@@ -1524,28 +1636,52 @@ export async function feedbackRoutes(app: FastifyInstance) {
               : null
         }
 
+        if (!statusChanged && changedFields.length === 0) {
+          items.push(item)
+          continue
+        }
+
         const next = await tx.customerFeedbackItem.update({
           where: { id: item.id },
           data: patch,
           include: FEEDBACK_ITEM_INCLUDE
         })
-        await tx.customerFeedbackLog.create({
-          data: {
+        changedCount += 1
+
+        if (statusChanged && data.status !== undefined) {
+          logs.push({
             feedbackId: item.id,
             operatorId: request.user.id,
             operatorLabel: request.user.realName,
             action: 'BATCH_UPDATE',
-            fieldName: data.status ? '反馈状态' : Object.keys(data).join(','),
-            oldValue: data.status ? getFeedbackStatusMeta(item.status).label : null,
-            newValue: data.status ? getFeedbackStatusMeta(data.status).label : JSON.stringify(data)
-          }
-        })
-        results.push(next)
+            fieldName: '反馈状态',
+            oldValue: getFeedbackStatusMeta(item.status).label,
+            newValue: getFeedbackStatusMeta(data.status).label
+          })
+        }
+        if (changedFields.length > 0) {
+          logs.push({
+            feedbackId: item.id,
+            operatorId: request.user.id,
+            operatorLabel: request.user.realName,
+            action: 'BATCH_UPDATE',
+            fieldName: changedFields.join(','),
+            oldValue: null,
+            newValue: JSON.stringify(
+              Object.fromEntries(changedFields.map((field) => [field, data[field as keyof typeof data]]))
+            )
+          })
+        }
+        items.push(next)
       }
-      return results
+
+      if (logs.length > 0) {
+        await tx.customerFeedbackLog.createMany({ data: logs })
+      }
+      return { results: items, updatedCount: changedCount }
     })
 
-    return { items: updated.map(formatFeedbackItem), count: updated.length }
+    return { items: results.map(formatFeedbackItem), count: results.length, updatedCount }
   })
 
   app.delete('/api/feedback/items/:id', canDeleteOrSubmitFeedbackItem, async (request, reply) => {
@@ -1619,27 +1755,57 @@ export async function feedbackRoutes(app: FastifyInstance) {
       return reply.code(400).send({ message: parsed.error.issues[0]?.message || '参数有误' })
     }
 
-    const feedback = await prisma.customerFeedbackItem.findUnique({
-      where: { id },
-      include: { board: { select: { name: true, code: true } } }
-    })
-    if (!feedback) return reply.code(404).send({ message: '反馈记录不存在' })
-
     const d = parsed.data
-    const displayCode = formatFeedbackDisplayCode(feedback.board.code, feedback.seqNo)
+    const manageAll = canManageAllWorkItems(request.user)
 
     const result = await prisma.$transaction(async (tx) => {
-      const reservedCodes = new Set<string>()
-      const createdWorkItems = []
+      const feedback = await tx.customerFeedbackItem.findUnique({
+        where: { id },
+        include: { board: { select: { name: true, code: true } } }
+      })
+      if (!feedback) throw new HttpError(404, 'NOT_FOUND', '反馈记录不存在')
 
-      for (const task of d.tasks) {
-        const code = await generateUniqueWorkItemCode(task.type, reservedCodes)
+      const sprintIds = [...new Set(d.tasks.flatMap((task) => (task.sprintId ? [task.sprintId] : [])))]
+      if (sprintIds.length > 0) {
+        const sprints = await lockSprints(tx, sprintIds)
+        if (sprints.length !== sprintIds.length) {
+          throw new HttpError(404, 'SPRINT_NOT_FOUND', '目标迭代不存在')
+        }
+        const closed = sprints.find((s) => s.status === 'CLOSED')
+        if (!manageAll && closed) {
+          throw new HttpError(
+            403,
+            'SPRINT_CLOSED',
+            `迭代「${closed.name}」已归档，无「全局需求管理」权限不可将反馈转入该迭代`
+          )
+        }
+      }
+
+      const displayCode = formatFeedbackDisplayCode(feedback.board.code, feedback.seqNo)
+      const codes = await allocateWorkItemCodes(tx, d.tasks.map((task) => task.type))
+      const nextSort = await projectSortAllocator(tx, d.tasks.map((task) => task.projectId))
+      const createdWorkItems = []
+      const feedbackNoteMedia = parseRichContent(feedback.internalNote)
+      const defaultFeedbackRemarkBase = `来源客户反馈：${feedback.board.name} ${displayCode}（提出人：${feedback.reporterName || '客户'}）`
+      const defaultFeedbackRemark =
+        feedbackNoteMedia.attachments.length > 0
+          ? mergeAttachmentsIntoRichText(defaultFeedbackRemarkBase, feedbackNoteMedia.attachments)
+          : defaultFeedbackRemarkBase
+
+      for (const [index, task] of d.tasks.entries()) {
+        const code = codes[index]
         const sprintId = task.sprintId ?? null
         const status: WorkItemStatus = sprintId ? 'NOT_STARTED' : 'UNSCHEDULED'
-        const maxSort = await tx.workItem.aggregate({
-          where: { projectId: task.projectId },
-          _max: { sortOrder: true }
-        })
+        // 仅当调用方省略 remark 字段（undefined）时继承默认来源备注与内部附件；
+        // 显式传入 null / 空字符串表示用户已手动清空，不再回退恢复内部附件。
+        const resolvedRemark =
+          task.remark === undefined
+            ? index === 0
+              ? defaultFeedbackRemark
+              : defaultFeedbackRemarkBase
+            : task.remark === null || task.remark === ''
+              ? null
+              : task.remark
 
         const workItem = await tx.workItem.create({
           data: {
@@ -1652,11 +1818,11 @@ export async function feedbackRoutes(app: FastifyInstance) {
             ownerId: task.ownerId ?? null,
             sprintId,
             status,
-            remark: task.remark || `来源客户反馈：${feedback.board.name} ${displayCode}（提出人：${feedback.reporterName || '客户'}）`,
-            sortOrder: (maxSort._max.sortOrder ?? 0) + 10,
+            remark: resolvedRemark,
+            sortOrder: nextSort(task.projectId),
             createdById: request.user.id
           },
-          include: WORK_ITEM_INCLUDE
+          select: { id: true, code: true }
         })
 
         await tx.workItemLog.create({
@@ -1720,7 +1886,11 @@ export async function feedbackRoutes(app: FastifyInstance) {
 
       return {
         feedback: formatFeedbackItem(updatedFeedback),
-        workItems: createdWorkItems.map(formatWorkItem)
+        workItems: (await tx.workItem.findMany({
+          where: { id: { in: createdWorkItems.map(w => w.id) } },
+          include: WORK_ITEM_INCLUDE,
+          orderBy: { id: 'asc' }
+        })).map(formatWorkItem)
       }
     })
 
@@ -1736,50 +1906,75 @@ export async function feedbackRoutes(app: FastifyInstance) {
         return reply.code(400).send({ message: parsed.error.issues[0]?.message || '参数有误' })
       }
       const d = parsed.data
+      const manageAll = canManageAllWorkItems(request.user)
 
-      const feedbackRows = await prisma.customerFeedbackItem.findMany({
-        where: { id: { in: d.ids } },
-        include: {
-          board: { select: { name: true, code: true, defaultProjectId: true } },
-          section: { select: { name: true, defaultProjectId: true } },
-          _count: { select: { workItemLinks: true } }
-        },
-        orderBy: { id: 'asc' }
-      })
+      const summary = await prisma.$transaction(async (tx) => {
+        if (d.sprintId) {
+          const sprints = await lockSprints(tx, [d.sprintId])
+          if (sprints.length === 0) {
+            throw new HttpError(404, 'SPRINT_NOT_FOUND', '目标迭代不存在')
+          }
+          if (!manageAll && sprints[0].status === 'CLOSED') {
+            throw new HttpError(
+              403,
+              'SPRINT_CLOSED',
+              `迭代「${sprints[0].name}」已归档，无「全局需求管理」权限不可批量转入该迭代`
+            )
+          }
+        }
 
-      const targets = d.skipAlreadyLinked
-        ? feedbackRows.filter((f) => f._count.workItemLinks === 0)
-        : feedbackRows
-
-      if (targets.length === 0) {
-        return reply.code(400).send({ message: '所选反馈均已关联研发需求，无需重复转入' })
-      }
-
-      const missingProj = targets.find(
-        (f) => !(f.section?.defaultProjectId ?? f.board.defaultProjectId ?? d.fallbackProjectId)
-      )
-      if (missingProj) {
-        return reply.code(400).send({
-          message: `客户「${missingProj.board.name}」未设置默认研发项目，请在弹窗中选择一个兜底研发项目`
+        const feedbackRows = await tx.customerFeedbackItem.findMany({
+          where: { id: { in: d.ids } },
+          include: {
+            board: { select: { name: true, code: true, defaultProjectId: true } },
+            section: { select: { name: true, defaultProjectId: true } },
+            _count: { select: { workItemLinks: true } }
+          },
+          orderBy: { id: 'asc' }
         })
-      }
 
-      const createdCount = await prisma.$transaction(async (tx) => {
-        const reservedCodes = new Set<string>()
+        const targets = d.skipAlreadyLinked
+          ? feedbackRows.filter((f) => f._count.workItemLinks === 0)
+          : feedbackRows
+
+        if (targets.length === 0) {
+          throw new HttpError(400, 'EMPTY_TARGETS', '所选反馈均已关联研发需求，无需重复转入')
+        }
+
+        const missingProj = targets.find(
+          (f) => !(f.section?.defaultProjectId ?? f.board.defaultProjectId ?? d.fallbackProjectId)
+        )
+        if (missingProj) {
+          throw new HttpError(
+            400,
+            'MISSING_PROJECT',
+            `客户「${missingProj.board.name}」未设置默认研发项目，请在弹窗中选择一个兜底研发项目`
+          )
+        }
+
+        const projectIds = targets.map(
+          (fb) => (fb.section?.defaultProjectId ?? fb.board.defaultProjectId ?? d.fallbackProjectId)!
+        )
+        const codes = await allocateWorkItemCodes(
+          tx,
+          targets.map((fb) => feedbackTypeToWorkItemType(fb.type))
+        )
+        const nextSort = await projectSortAllocator(tx, projectIds)
         let count = 0
 
-        for (const fb of targets) {
-          const projectId = (fb.section?.defaultProjectId ?? fb.board.defaultProjectId ?? d.fallbackProjectId)!
+        for (const [index, fb] of targets.entries()) {
+          const projectId = projectIds[index]
           const workType = feedbackTypeToWorkItemType(fb.type)
-          const code = await generateUniqueWorkItemCode(workType, reservedCodes)
+          const code = codes[index]
           const sprintId = d.sprintId ?? null
           const status: WorkItemStatus = sprintId ? 'NOT_STARTED' : 'UNSCHEDULED'
           const displayCode = formatFeedbackDisplayCode(fb.board.code, fb.seqNo)
-
-          const maxSort = await tx.workItem.aggregate({
-            where: { projectId },
-            _max: { sortOrder: true }
-          })
+          const fbNoteMedia = parseRichContent(fb.internalNote)
+          const batchRemarkBase = `来源客户反馈：${fb.board.name} ${displayCode}（提出人：${fb.reporterName || '客户'}）`
+          const batchRemark =
+            fbNoteMedia.attachments.length > 0
+              ? mergeAttachmentsIntoRichText(batchRemarkBase, fbNoteMedia.attachments)
+              : batchRemarkBase
 
           const workItem = await tx.workItem.create({
             data: {
@@ -1792,8 +1987,8 @@ export async function feedbackRoutes(app: FastifyInstance) {
               ownerId: d.ownerId ?? null,
               sprintId,
               status,
-              remark: `来源客户反馈：${fb.board.name} ${displayCode}（提出人：${fb.reporterName || '客户'}）`,
-              sortOrder: (maxSort._max.sortOrder ?? 0) + 10,
+              remark: batchRemark,
+              sortOrder: nextSort(projectId),
               createdById: request.user.id
             }
           })
@@ -1849,13 +2044,13 @@ export async function feedbackRoutes(app: FastifyInstance) {
           )
           count++
         }
-        return count
+        return {
+          createdCount: count,
+          skippedCount: feedbackRows.length - targets.length
+        }
       })
 
-      return reply.code(201).send({
-        createdCount,
-        skippedCount: feedbackRows.length - targets.length
-      })
+      return reply.code(201).send(summary)
     }
   )
 
@@ -1930,22 +2125,24 @@ export async function feedbackRoutes(app: FastifyInstance) {
       })
 
       const updated = await prisma.$transaction(async (tx) => {
-        await tx.feedbackWorkItemLink.deleteMany({
+        const deleted = await tx.feedbackWorkItemLink.deleteMany({
           where: { feedbackId: id, workItemId }
         })
 
-        await tx.customerFeedbackLog.create({
-          data: {
-            feedbackId: id,
-            operatorId: request.user.id,
-            operatorLabel: request.user.realName,
-            action: 'UNLINK_WORK_ITEM',
-            fieldName: '取消关联研发需求',
-            oldValue: workItem?.code || String(workItemId)
-          }
-        })
+        if (deleted.count > 0) {
+          await tx.customerFeedbackLog.create({
+            data: {
+              feedbackId: id,
+              operatorId: request.user.id,
+              operatorLabel: request.user.realName,
+              action: 'UNLINK_WORK_ITEM',
+              fieldName: '取消关联研发需求',
+              oldValue: workItem?.code || String(workItemId)
+            }
+          })
 
-        await syncFeedbackStatusById(tx, id, request.user.id, request.user.realName, '取消关联研发需求')
+          await syncFeedbackStatusById(tx, id, request.user.id, request.user.realName, '取消关联研发需求')
+        }
 
         return tx.customerFeedbackItem.findUniqueOrThrow({
           where: { id },
@@ -1974,6 +2171,7 @@ export async function feedbackRoutes(app: FastifyInstance) {
       include: {
         createdBy: { select: { realName: true } },
         items: {
+          where: { boardId },
           orderBy: { seqNo: 'asc' },
           select: {
             id: true,
@@ -1982,7 +2180,7 @@ export async function feedbackRoutes(app: FastifyInstance) {
             type: true,
             content: true,
             reporterName: true,
-            section: { select: { name: true } }
+            section: { select: { boardId: true, name: true } }
           }
         }
       }
@@ -2003,7 +2201,7 @@ export async function feedbackRoutes(app: FastifyInstance) {
         id: it.id,
         seqNo: it.seqNo,
         displayCode: formatFeedbackDisplayCode(board.code, it.seqNo),
-        sectionName: it.section?.name ?? null,
+        sectionName: it.section?.boardId === boardId ? it.section.name : null,
         moduleName: it.moduleName,
         type: it.type,
         content: it.content,
@@ -2033,6 +2231,7 @@ export async function feedbackRoutes(app: FastifyInstance) {
     if (dup) return reply.code(409).send({ message: `版本号「${d.version}」已存在` })
 
     const created = await prisma.$transaction(async (tx) => {
+      const targetItems = await loadReleaseItems(tx, boardId, d.feedbackItemIds)
       const rel = await tx.customerRelease.create({
         data: {
           boardId,
@@ -2044,11 +2243,6 @@ export async function feedbackRoutes(app: FastifyInstance) {
       })
 
       if (d.feedbackItemIds.length > 0) {
-        const targetItems = await tx.customerFeedbackItem.findMany({
-          where: { id: { in: d.feedbackItemIds }, boardId },
-          select: { id: true, status: true }
-        })
-
         const now = new Date()
         for (const it of targetItems) {
           await tx.customerFeedbackItem.update({
@@ -2078,6 +2272,7 @@ export async function feedbackRoutes(app: FastifyInstance) {
         include: {
           createdBy: { select: { realName: true } },
           items: {
+            where: { boardId },
             orderBy: { seqNo: 'asc' },
             select: {
               id: true,
@@ -2086,7 +2281,7 @@ export async function feedbackRoutes(app: FastifyInstance) {
               type: true,
               content: true,
               reporterName: true,
-              section: { select: { name: true } }
+              section: { select: { boardId: true, name: true } }
             }
           }
         }
@@ -2108,7 +2303,7 @@ export async function feedbackRoutes(app: FastifyInstance) {
         id: it.id,
         seqNo: it.seqNo,
         displayCode: formatFeedbackDisplayCode(board.code, it.seqNo),
-        sectionName: it.section?.name ?? null,
+        sectionName: it.section?.boardId === boardId ? it.section.name : null,
         moduleName: it.moduleName,
         type: it.type,
         content: it.content,
@@ -2140,6 +2335,7 @@ export async function feedbackRoutes(app: FastifyInstance) {
     }
 
     const updated = await prisma.$transaction(async (tx) => {
+      await loadReleaseItems(tx, existing.boardId, d.feedbackItemIds ?? [])
       const rel = await tx.customerRelease.update({
         where: { id },
         data: {
@@ -2151,7 +2347,7 @@ export async function feedbackRoutes(app: FastifyInstance) {
 
       if (d.feedbackItemIds !== undefined) {
         await tx.customerFeedbackItem.updateMany({
-          where: { releaseId: id, id: { notIn: d.feedbackItemIds } },
+          where: { boardId: existing.boardId, releaseId: id, id: { notIn: d.feedbackItemIds } },
           data: { releaseId: null }
         })
         if (d.feedbackItemIds.length > 0) {
@@ -2430,7 +2626,7 @@ export async function feedbackRoutes(app: FastifyInstance) {
           docUrl: fetched.canonicalUrl,
           docType: fetched.docType
         })
-        return preview
+        return { ...preview, importId: crypto.randomUUID() }
       } catch (err) {
         return handleTencentDocsError(err, reply)
       }
@@ -2548,6 +2744,7 @@ export async function feedbackRoutes(app: FastifyInstance) {
       const validDocs = docs.filter(Boolean)
       const successCount = validDocs.filter((d) => !d.error && d.preview).length
       const response: TencentDocsBatchAnalyzeResponse = {
+        importId: crypto.randomUUID(),
         totalUrls: validDocs.length,
         successCount,
         failedCount: validDocs.length - successCount,
@@ -2574,98 +2771,142 @@ export async function feedbackRoutes(app: FastifyInstance) {
         })
       }
 
-      const results: TencentDocsBatchCommitResultItemDTO[] = []
-      const existingCount = await prisma.customerFeedbackBoard.count()
-      let colorOffset = existingCount
-
-      for (const entry of parsed.data.boards) {
-        if (entry.mode === 'append') {
-          if (!entry.boardId) {
-            return reply.code(400).send({ message: '追加导入模式下必须指定目标客户反馈本' })
-          }
-          const targetBoard = await prisma.customerFeedbackBoard.findUnique({ where: { id: entry.boardId } })
-          if (!targetBoard) {
-            return reply.code(404).send({ message: `目标客户反馈本 #${entry.boardId} 不存在` })
-          }
-          const summary = await prisma.$transaction((tx) =>
-            commitFeedbackImportTx(tx, targetBoard.id, request.user.id, {
-              conflictStrategy: entry.conflictStrategy,
-              externalDocUrl: targetBoard.externalDocUrl || entry.externalDocUrl || null,
-              items: entry.items,
-              releases: entry.releases
-            })
-          )
-          results.push({
-            boardId: targetBoard.id,
-            boardName: targetBoard.name,
-            boardCode: targetBoard.code,
-            createdBoard: false,
-            ...summary
-          })
-        } else {
-          const boardName = (entry.boardName || '').trim()
-          if (!boardName) {
-            return reply.code(400).send({ message: '新建反馈本时必须填写客户名称' })
-          }
-          const dupBoard = await prisma.customerFeedbackBoard.findUnique({ where: { name: boardName } })
-          if (dupBoard) {
-            return reply.code(409).send({
-              message: `客户反馈本「${boardName}」已存在，请修改名称或切换为「追加到已有反馈本」`
-            })
-          }
-
-          const code = await ensureUniqueBoardCode(suggestBoardCode(boardName))
-          const color = BOARD_PALETTE[colorOffset++ % BOARD_PALETTE.length]
-          const maxSort = await prisma.customerFeedbackBoard.aggregate({ _max: { sortOrder: true } })
-          const sortOrder = (maxSort._max.sortOrder ?? 0) + 10
-
-          const res = await prisma.$transaction(async (tx) => {
-            const createdBoard = await tx.customerFeedbackBoard.create({
-              data: {
-                name: boardName,
-                code,
-                defaultProjectId: entry.defaultProjectId ?? null,
-                ownerId: request.user.id,
-                color,
-                externalDocUrl:
-                  entry.externalDocUrl && /^https?:\/\/\S+/i.test(entry.externalDocUrl)
-                    ? entry.externalDocUrl
-                    : null,
-                autoReleaseOnWorkItemsDone: entry.autoReleaseOnWorkItemsDone ?? true,
-                shareEnabled: false,
-                shareToken: null,
-                allowPublicSubmit: false,
-                sortOrder
+      const response = await prisma.$transaction(
+        async (tx) =>
+          runWithImportReceipt<TencentDocsBatchCommitResponse>(tx, {
+            scope: 'fb-batch',
+            userId: request.user.id,
+            importId: parsed.data.importId,
+            payload: parsed.data,
+            run: async () => {
+              // 先完成整批目标与重名校验，避免写入前几本后因后续项冲突触发无谓回滚与锁占用
+              const appendIds = new Set<number>()
+              const createNames = new Set<string>()
+              for (const entry of parsed.data.boards) {
+                if (entry.mode === 'append') {
+                  if (!entry.boardId) {
+                    throw new HttpError(400, 'INVALID_BOARD', '追加导入模式下必须指定目标客户反馈本')
+                  }
+                  appendIds.add(entry.boardId)
+                } else {
+                  const boardName = (entry.boardName || '').trim()
+                  if (!boardName) {
+                    throw new HttpError(400, 'INVALID_BOARD_NAME', '新建反馈本时必须填写客户名称')
+                  }
+                  const lower = boardName.toLowerCase()
+                  if (createNames.has(lower)) {
+                    throw new HttpError(409, 'DUPLICATE_BOARD', `待新建的客户反馈本名称「${boardName}」重复`)
+                  }
+                  createNames.add(lower)
+                }
               }
-            })
 
-            const summary = await commitFeedbackImportTx(tx, createdBoard.id, request.user.id, {
-              conflictStrategy: entry.conflictStrategy,
-              items: entry.items,
-              releases: entry.releases
-            })
+              const targetBoardMap = new Map<
+                number,
+                { id: number; name: string; code: string; externalDocUrl: string | null }
+              >()
+              if (appendIds.size > 0) {
+                const existingTargets = await tx.customerFeedbackBoard.findMany({
+                  where: { id: { in: [...appendIds] } },
+                  select: { id: true, name: true, code: true, externalDocUrl: true }
+                })
+                for (const tb of existingTargets) targetBoardMap.set(tb.id, tb)
+                for (const bid of appendIds) {
+                  if (!targetBoardMap.has(bid)) {
+                    throw new HttpError(404, 'BOARD_NOT_FOUND', `目标客户反馈本 #${bid} 不存在`)
+                  }
+                }
+              }
 
-            return {
-              boardId: createdBoard.id,
-              boardName: createdBoard.name,
-              boardCode: createdBoard.code,
-              createdBoard: true,
-              ...summary
+              for (const entry of parsed.data.boards) {
+                if (entry.mode !== 'create') continue
+                const boardName = (entry.boardName || '').trim()
+                const dupBoard = await tx.customerFeedbackBoard.findUnique({ where: { name: boardName } })
+                if (dupBoard) {
+                  throw new HttpError(
+                    409,
+                    'DUPLICATE_BOARD',
+                    `客户反馈本「${boardName}」已存在，请修改名称或切换为「追加到已有反馈本」`
+                  )
+                }
+              }
+
+              const results: TencentDocsBatchCommitResultItemDTO[] = []
+              const existingCount = await tx.customerFeedbackBoard.count()
+              let colorOffset = existingCount
+              const maxSortAgg = await tx.customerFeedbackBoard.aggregate({ _max: { sortOrder: true } })
+              let nextSortOrder = maxSortAgg._max.sortOrder ?? 0
+
+              for (const entry of parsed.data.boards) {
+                if (entry.mode === 'append') {
+                  const targetBoard = targetBoardMap.get(entry.boardId!)!
+                  const summary = await commitFeedbackImportTx(tx, targetBoard.id, request.user.id, {
+                    conflictStrategy: entry.conflictStrategy,
+                    externalDocUrl: targetBoard.externalDocUrl || entry.externalDocUrl || null,
+                    items: entry.items,
+                    releases: entry.releases
+                  })
+                  results.push({
+                    boardId: targetBoard.id,
+                    boardName: targetBoard.name,
+                    boardCode: targetBoard.code,
+                    createdBoard: false,
+                    ...summary
+                  })
+                } else {
+                  const boardName = (entry.boardName || '').trim()
+                  const code = await ensureUniqueBoardCode(tx, suggestBoardCode(boardName))
+                  const color = BOARD_PALETTE[colorOffset++ % BOARD_PALETTE.length]
+                  nextSortOrder += 10
+
+                  const createdBoard = await tx.customerFeedbackBoard.create({
+                    data: {
+                      name: boardName,
+                      code,
+                      defaultProjectId: entry.defaultProjectId ?? null,
+                      ownerId: request.user.id,
+                      color,
+                      externalDocUrl:
+                        entry.externalDocUrl && /^https?:\/\/\S+/i.test(entry.externalDocUrl)
+                          ? entry.externalDocUrl
+                          : null,
+                      autoReleaseOnWorkItemsDone: entry.autoReleaseOnWorkItemsDone ?? true,
+                      shareEnabled: false,
+                      shareToken: null,
+                      allowPublicSubmit: false,
+                      sortOrder: nextSortOrder
+                    }
+                  })
+
+                  const summary = await commitFeedbackImportTx(tx, createdBoard.id, request.user.id, {
+                    conflictStrategy: entry.conflictStrategy,
+                    items: entry.items,
+                    releases: entry.releases
+                  })
+
+                  results.push({
+                    boardId: createdBoard.id,
+                    boardName: createdBoard.name,
+                    boardCode: createdBoard.code,
+                    createdBoard: true,
+                    ...summary
+                  })
+                }
+              }
+
+              return {
+                totalBoardsCreated: results.filter((r) => r.createdBoard).length,
+                totalBoardsUpdated: results.filter((r) => !r.createdBoard).length,
+                totalItemsCreated: results.reduce((sum, r) => sum + r.createdItems, 0),
+                totalItemsUpdated: results.reduce((sum, r) => sum + r.updatedItems, 0),
+                totalItemsSkipped: results.reduce((sum, r) => sum + r.skippedItems, 0),
+                totalReleasesCreated: results.reduce((sum, r) => sum + r.createdReleases, 0),
+                results
+              }
             }
-          })
-          results.push(res)
-        }
-      }
-
-      const response: TencentDocsBatchCommitResponse = {
-        totalBoardsCreated: results.filter((r) => r.createdBoard).length,
-        totalBoardsUpdated: results.filter((r) => !r.createdBoard).length,
-        totalItemsCreated: results.reduce((sum, r) => sum + r.createdItems, 0),
-        totalItemsUpdated: results.reduce((sum, r) => sum + r.updatedItems, 0),
-        totalItemsSkipped: results.reduce((sum, r) => sum + r.skippedItems, 0),
-        totalReleasesCreated: results.reduce((sum, r) => sum + r.createdReleases, 0),
-        results
-      }
+          }),
+        { timeout: 60000 }
+      )
       return response
     }
   )
@@ -2686,7 +2927,7 @@ export async function feedbackRoutes(app: FastifyInstance) {
 
       const buffer = await file.toBuffer()
       const preview = await parseFeedbackExcelBuffer(buffer, file.filename || '客户反馈.xlsx', boardId)
-      return preview
+      return { ...preview, importId: crypto.randomUUID() }
     }
   )
 
@@ -2707,11 +2948,20 @@ export async function feedbackRoutes(app: FastifyInstance) {
 
       const allowBindDocUrl =
         hasPermission(request.user, 'feedback:board:manage') || !board.externalDocUrl
-      const summary = await prisma.$transaction((tx) =>
-        commitFeedbackImportTx(tx, boardId, request.user.id, {
-          ...parsed.data,
-          externalDocUrl: allowBindDocUrl ? parsed.data.externalDocUrl : undefined
-        })
+      const summary = await prisma.$transaction(
+        (tx) =>
+          runWithImportReceipt(tx, {
+            scope: 'fb-board',
+            userId: request.user.id,
+            importId: parsed.data.importId,
+            payload: { boardId, ...parsed.data },
+            run: () =>
+              commitFeedbackImportTx(tx, boardId, request.user.id, {
+                ...parsed.data,
+                externalDocUrl: allowBindDocUrl ? parsed.data.externalDocUrl : undefined
+              })
+          }),
+        { timeout: 60000 }
       )
 
       return { summary }
@@ -2749,17 +2999,22 @@ export async function feedbackRoutes(app: FastifyInstance) {
       prisma.customerRelease.findMany({
         where: { boardId },
         orderBy: [{ releasedAt: 'desc' }, { id: 'desc' }],
-        include: { _count: { select: { items: true } } }
+        include: { _count: { select: { items: { where: { boardId } } } } }
       })
     ])
+
+    const reqHost = String(request.headers['x-forwarded-host'] || request.headers.host || '').split(',')[0].trim()
+    const reqProto = String(request.headers['x-forwarded-proto'] || request.protocol || 'https').split(',')[0].trim()
+    const publicOrigin = reqHost ? `${reqProto}://${reqHost}` : ''
 
     const buffer = await buildFeedbackExcelExportBuffer({
       boardName: board.name,
       boardCode: board.code,
       includeInternal,
+      publicOrigin,
       items: items.map((it) => ({
         seqNo: it.seqNo,
-        sectionName: it.section?.name ?? null,
+        sectionName: it.section?.boardId === boardId ? it.section.name : null,
         moduleName: it.moduleName,
         reporterName: it.reporterName,
         reportedAt: formatDateOnly(it.reportedAt),
@@ -2768,9 +3023,11 @@ export async function feedbackRoutes(app: FastifyInstance) {
         priority: it.priority,
         status: it.status,
         plannedReleaseHint: it.plannedReleaseHint,
-        customerReply: it.customerReply,
+        customerReply: includeInternal
+          ? it.customerReply
+          : sanitizePublicCustomerReply(it.customerReply, it.internalNote),
         internalNote: it.internalNote,
-        releaseVersion: it.release?.version ?? null,
+        releaseVersion: it.release?.boardId === boardId ? it.release.version : null,
         linkedSummary: it.workItemLinks
           .map((l) => `${l.workItem.code}${l.workItem.sprint ? `(${l.workItem.sprint.name})` : ''}`)
           .join(', ')
@@ -2835,6 +3092,7 @@ export async function feedbackRoutes(app: FastifyInstance) {
         orderBy: [{ releasedAt: 'desc' }, { id: 'desc' }],
         include: {
           items: {
+            where: { boardId: board.id },
             orderBy: { seqNo: 'asc' },
             select: {
               id: true,
@@ -2842,12 +3100,12 @@ export async function feedbackRoutes(app: FastifyInstance) {
               moduleName: true,
               type: true,
               content: true,
-              section: { select: { name: true } }
+              section: { select: { boardId: true, name: true } }
             }
           }
         }
       }),
-      isPrimaryObsReady()
+      checkObsReady()
     ])
 
     const rawStats = computeStats(items.map((i) => ({ status: i.status, linkCount: i.workItemLinks.length })))
@@ -2883,7 +3141,7 @@ export async function feedbackRoutes(app: FastifyInstance) {
         id: it.id,
         seqNo: it.seqNo,
         displayCode: formatFeedbackDisplayCode(board.code, it.seqNo),
-        sectionName: it.section?.name ?? null,
+        sectionName: it.section?.boardId === board.id ? it.section.name : null,
         moduleName: it.moduleName,
         type: it.type,
         content: it.content
@@ -3029,12 +3287,66 @@ export async function feedbackRoutes(app: FastifyInstance) {
     const file = await request.file()
     if (!file) return reply.code(400).send({ message: '请选择要上传的图片' })
 
-    const buffer = await file.toBuffer()
+    let buffer: Buffer
+    try {
+      buffer = await file.toBuffer()
+    } catch (err) {
+      if ((err as { code?: string })?.code === 'FST_REQ_FILE_TOO_LARGE') {
+        return reply.code(413).send({ code: 'IMAGE_TOO_LARGE', message: '单张图片大小不能超过 10MB' })
+      }
+      throw err
+    }
     try {
       const uploaded = await uploadImageBufferToPrimaryObs(
         buffer,
         file.filename || 'customer-upload.png',
         `customer-feedback/${board.code.toLowerCase()}`
+      )
+      return reply.code(201).send(uploaded)
+    } catch (err) {
+      if (err instanceof HuaweiObsError) {
+        return reply.code(err.statusCode).send({ code: err.code, message: err.message })
+      }
+      throw err
+    }
+  })
+
+  app.post('/api/public/feedback/:token/upload-file', async (request, reply) => {
+    const token = String((request.params as { token: string }).token || '')
+    const board = await loadSharedBoard(token)
+    if (!board || !board.allowPublicSubmit) {
+      return reply.code(403).send({ message: '当前页面未开放附件上传' })
+    }
+    if (board.sharePasscode) {
+      const provided = extractPasscodeHeader(request)
+      if (!provided || !safeEqualPasscode(board.sharePasscode, provided)) {
+        return reply.code(403).send({ message: '访问码无效，请重新验证' })
+      }
+    }
+
+    const ip = clientIp(request) || 'unknown'
+    if (!checkPublicRateLimit(`upload-file:${ip}:${token}`, 20, 10 * 60 * 1000)) {
+      return reply.code(429).send({ message: '附件上传过于频繁，请稍后再试' })
+    }
+
+    const file = await request.file()
+    if (!file) return reply.code(400).send({ message: '请选择要上传的附件文件' })
+
+    let buffer: Buffer
+    try {
+      buffer = await file.toBuffer()
+    } catch (err) {
+      if ((err as { code?: string })?.code === 'FST_REQ_FILE_TOO_LARGE') {
+        return reply.code(413).send({ code: 'FILE_TOO_LARGE', message: '单个附件大小不能超过 20MB' })
+      }
+      throw err
+    }
+
+    try {
+      const uploaded = await uploadAttachmentBufferToPrimaryObs(
+        buffer,
+        file.filename || '',
+        `customer-feedback/${board.code.toLowerCase()}/attachments`
       )
       return reply.code(201).send(uploaded)
     } catch (err) {

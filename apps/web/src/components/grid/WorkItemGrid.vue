@@ -9,20 +9,30 @@ import {
   Document,
   DocumentCopy,
   Loading,
+  Paperclip,
   Picture,
-  Plus
+  Plus,
+  RefreshLeft
 } from '@element-plus/icons-vue'
 import {
+  ATTACHMENT_ACCEPT_ATTR,
   canDeleteWorkItem,
   canEditWorkItem,
-  composeTextWithImages,
+  canReturnWorkItemToFeedback,
+  composeRichContent,
+  extractFileExt,
+  getAttachmentKindMeta,
   getPriorityMeta,
   getStatusMeta,
   getTypeMeta,
-  parseEmbeddedImages,
+  IMAGE_ACCEPT_ATTR,
+  isAllowedAttachmentFile,
+  MAX_ATTACHMENT_BYTES,
+  parseRichContent,
   WORK_ITEM_PRIORITY_LIST,
   WORK_ITEM_STATUS_LIST,
   WORK_ITEM_TYPE_LIST,
+  type EmbeddedAttachment,
   type EmbeddedImage,
   type WorkItemDTO,
   type WorkItemPriority,
@@ -30,8 +40,12 @@ import {
   type WorkItemType
 } from '@proj-manager/shared'
 import { storageApi, workItemApi, type CreateWorkItemPayload } from '@/api'
+import { openAttachmentPreview } from '@/composables/useAttachmentPreview'
+import { useDragSelect } from '@/composables/useDragSelect'
 import { useAuthStore } from '@/stores/auth'
+import { useFeedbackStore } from '@/stores/feedback'
 import { useWorkspaceStore } from '@/stores/workspace'
+import { InlineUploadSessionGuard } from '@/utils/upload-session'
 import WorkItemDraftRow, { type DraftModel } from './WorkItemDraftRow.vue'
 import CarryOverBadge from '@/components/common/CarryOverBadge.vue'
 import RichCellContent from '@/components/common/RichCellContent.vue'
@@ -68,6 +82,7 @@ const emit = defineEmits<{
 }>()
 
 const auth = useAuthStore()
+const feedbackStore = useFeedbackStore()
 const workspace = useWorkspaceStore()
 const gridScrollRef = ref<HTMLDivElement | null>(null)
 
@@ -107,6 +122,10 @@ function canDeleteItem(item: WorkItemDTO) {
   return !props.readonly && canDeleteWorkItem(item, auth.user)
 }
 
+function canReturnItemToFeedback(item: WorkItemDTO) {
+  return !props.readonly && canReturnWorkItemToFeedback(item, auth.user)
+}
+
 const assignableSprints = computed(() =>
   canManageAll.value ? workspace.sprints : workspace.sprints.filter((s) => s.status !== 'CLOSED')
 )
@@ -131,6 +150,13 @@ const canBatchDelete = computed(() => {
     return it ? canDeleteItem(it) : false
   })
 })
+const selectedReturnableFeedbackItems = computed(() => {
+  if (!selectedIds.value.length) return []
+  const byId = new Map(props.items.map((i) => [i.id, i]))
+  return selectedIds.value
+    .map((id) => byId.get(id))
+    .filter((it): it is WorkItemDTO => Boolean(it && canReturnItemToFeedback(it)))
+})
 
 watch(
   () => [props.items, props.readonly, auth.user?.id, auth.permissions] as const,
@@ -140,40 +166,22 @@ watch(
   }
 )
 
+const dragSelect = useDragSelect<number>({
+  selectedIds,
+  getOrderedIds: () =>
+    displayRows.value
+      .filter((r): r is Extract<RenderRow, { kind: 'item' }> => r.kind === 'item' && canEditItem(r.item))
+      .map((r) => r.item.id),
+  canSelect: (id) => {
+    const item = props.items.find((i) => i.id === id)
+    return item ? canEditItem(item) : false
+  }
+})
+
 function toggleSelectAll() {
   if (props.readonly || editableItems.value.length === 0) return
-  lastToggledId.value = null
+  dragSelect.resetAnchor()
   selectedIds.value = allSelected.value ? [] : editableItems.value.map((i) => i.id)
-}
-
-const lastToggledId = ref<number | null>(null)
-
-function toggleSelectRow(item: WorkItemDTO, event?: Event) {
-  if (!canEditItem(item)) return
-  const mouseEvt = event as MouseEvent | undefined
-  const isShift = Boolean(mouseEvt?.shiftKey)
-
-  if (isShift && lastToggledId.value !== null && lastToggledId.value !== item.id) {
-    const visibleEditableIds = displayRows.value
-      .filter((r): r is Extract<RenderRow, { kind: 'item' }> => r.kind === 'item' && canEditItem(r.item))
-      .map((r) => r.item.id)
-    const startIdx = visibleEditableIds.indexOf(lastToggledId.value)
-    const endIdx = visibleEditableIds.indexOf(item.id)
-    if (startIdx >= 0 && endIdx >= 0) {
-      const [lo, hi] = startIdx < endIdx ? [startIdx, endIdx] : [endIdx, startIdx]
-      const rangeIds = visibleEditableIds.slice(lo, hi + 1)
-      const next = new Set(selectedIds.value)
-      for (const id of rangeIds) next.add(id)
-      selectedIds.value = Array.from(next)
-      lastToggledId.value = item.id
-      return
-    }
-  }
-
-  const idx = selectedIds.value.indexOf(item.id)
-  if (idx >= 0) selectedIds.value.splice(idx, 1)
-  else selectedIds.value.push(item.id)
-  lastToggledId.value = item.id
 }
 
 // Collapsible groups
@@ -432,6 +440,16 @@ const pickerOptions = computed<PickerOption[]>(() => {
       break
     case 'sprint':
       list = [
+        ...(canReturnItemToFeedback(item)
+          ? [
+              {
+                value: '__return_feedback__',
+                label: '退回客户反馈池（取消本次排期）',
+                dotColor: '#2563eb',
+                active: false
+              }
+            ]
+          : []),
         { value: null, label: '未排期（退回产品待办）', active: item.sprintId === null },
         ...assignableSprints.value.map((s) => ({
           value: s.id,
@@ -535,8 +553,12 @@ async function selectPickerOption(opt: PickerOption) {
     await patchField(item, { priority: opt.value as WorkItemPriority })
   } else if (kind === 'owner' && opt.value !== item.ownerId) {
     await patchField(item, { ownerId: opt.value as number | null })
-  } else if (kind === 'sprint' && opt.value !== item.sprintId) {
-    await patchField(item, { sprintId: opt.value as number | null })
+  } else if (kind === 'sprint') {
+    if (opt.value === '__return_feedback__') {
+      await handleReturnToFeedback([item])
+    } else if (opt.value !== item.sprintId) {
+      await patchField(item, { sprintId: opt.value as number | null })
+    }
   } else if (kind === 'status' && typeof opt.value === 'string' && opt.value !== item.status) {
     await patchField(item, { status: opt.value as WorkItemStatus })
   }
@@ -588,18 +610,23 @@ onMounted(() => {
 })
 
 onBeforeUnmount(() => {
+  inlineUploadGuard.close()
   document.removeEventListener('mousedown', handleGlobalPointerDown)
   document.removeEventListener('keydown', handleGlobalKeydown)
 })
 
-// Active inline text editing cell (with IME composition guard & screenshot paste/upload)
+// Active inline text editing cell (with IME composition guard & screenshot/attachment upload)
 const editingCell = ref<{ id: number; field: 'moduleName' | 'description' | 'remark' } | null>(null)
 const editingValue = ref('')
 const editingImages = ref<EmbeddedImage[]>([])
+const editingAttachments = ref<EmbeddedAttachment[]>([])
 const inlineUploading = ref(false)
+const inlineDragOver = ref(false)
 const suppressInlineBlur = ref(false)
+const inlineUploadGuard = new InlineUploadSessionGuard<'moduleName' | 'description' | 'remark'>()
 const editInputRef = ref<HTMLInputElement | HTMLTextAreaElement | null>(null)
 const inlineFileInputRef = ref<HTMLInputElement | null>(null)
+const inlineAttachmentInputRef = ref<HTMLInputElement | null>(null)
 
 function isEditing(id: number, field: 'moduleName' | 'description' | 'remark') {
   return editingCell.value?.id === id && editingCell.value?.field === field
@@ -607,16 +634,23 @@ function isEditing(id: number, field: 'moduleName' | 'description' | 'remark') {
 
 async function startEdit(item: WorkItemDTO, field: 'moduleName' | 'description' | 'remark') {
   if (!canEditItem(item)) return
+  if (isEditing(item.id, field)) return
   closePicker()
+  inlineUploadGuard.open(item.id, field)
   editingCell.value = { id: item.id, field }
+  inlineUploading.value = false
+  inlineDragOver.value = false
+  suppressInlineBlur.value = false
   const rawVal = (item[field] ?? '') as string
   if (field === 'description' || field === 'remark') {
-    const parsed = parseEmbeddedImages(rawVal)
+    const parsed = parseRichContent(rawVal)
     editingValue.value = parsed.text
     editingImages.value = [...parsed.images]
+    editingAttachments.value = [...parsed.attachments]
   } else {
     editingValue.value = rawVal
     editingImages.value = []
+    editingAttachments.value = []
   }
   await nextTick()
   const el = Array.isArray(editInputRef.value) ? editInputRef.value[0] : editInputRef.value
@@ -627,10 +661,13 @@ async function startEdit(item: WorkItemDTO, field: 'moduleName' | 'description' 
 }
 
 function cancelEdit() {
+  inlineUploadGuard.close()
   editingCell.value = null
   editingValue.value = ''
   editingImages.value = []
+  editingAttachments.value = []
   inlineUploading.value = false
+  inlineDragOver.value = false
   suppressInlineBlur.value = false
 }
 
@@ -639,13 +676,15 @@ function handleInlineBlur(item: WorkItemDTO, field: 'moduleName' | 'description'
   void commitTextEdit(item, field)
 }
 
-function triggerInlineImageUpload() {
+function triggerInlineInput(inputEl: HTMLInputElement | null) {
+  const sessionCtx = inlineUploadGuard.getActive()
+  if (!sessionCtx) return
   suppressInlineBlur.value = true
-  inlineFileInputRef.value?.click()
+  inputEl?.click()
   const restore = () => {
     window.removeEventListener('focus', restore)
     setTimeout(() => {
-      if (!inlineUploading.value) {
+      if (inlineUploadGuard.isCurrent(sessionCtx) && !inlineUploadGuard.isUploading()) {
         suppressInlineBlur.value = false
         const el = Array.isArray(editInputRef.value) ? editInputRef.value[0] : editInputRef.value
         el?.focus()
@@ -655,32 +694,111 @@ function triggerInlineImageUpload() {
   window.addEventListener('focus', restore)
 }
 
-async function uploadInlineFiles(files: File[]) {
-  const imageFiles = files.filter((f) => f.type.startsWith('image/'))
-  if (imageFiles.length === 0) return
+function triggerInlineImageUpload() {
+  triggerInlineInput(inlineFileInputRef.value)
+}
+
+function triggerInlineAttachmentUpload() {
+  triggerInlineInput(inlineAttachmentInputRef.value)
+}
+
+async function uploadInlineMixedFiles(files: File[]) {
+  if (files.length === 0) return
+
+  const imageFiles: File[] = []
+  const docFiles: File[] = []
+  const rejectedNames: string[] = []
+  const oversizedNames: string[] = []
+
+  for (const file of files) {
+    if (file.type.startsWith('image/')) {
+      imageFiles.push(file)
+    } else if (!isAllowedAttachmentFile(file.name)) {
+      rejectedNames.push(file.name || '未知文件')
+    } else if (file.size > MAX_ATTACHMENT_BYTES) {
+      oversizedNames.push(file.name)
+    } else {
+      docFiles.push(file)
+    }
+  }
+
+  if (rejectedNames.length > 0) {
+    ElMessage.warning(
+      `不支持的文件类型（${rejectedNames.slice(0, 2).join('、')}），支持截图及 Word/PDF/MD/TXT/Excel/PPT/ZIP`
+    )
+  }
+  if (oversizedNames.length > 0) {
+    ElMessage.warning(`以下附件超过 20MB 上限：${oversizedNames.slice(0, 2).join('、')}`)
+  }
+  if (imageFiles.length === 0 && docFiles.length === 0) {
+    suppressInlineBlur.value = false
+    return
+  }
+
+  const uploadCtx = inlineUploadGuard.beginUpload()
+  if (!uploadCtx) {
+    suppressInlineBlur.value = false
+    return
+  }
+
   inlineUploading.value = true
   suppressInlineBlur.value = true
-  let okCount = 0
+  let imgOk = 0
+  let fileOk = 0
   try {
     for (const file of imageFiles) {
+      if (!inlineUploadGuard.isCurrent(uploadCtx)) break
       try {
         const uploaded = await storageApi.uploadImage(file)
+        if (!inlineUploadGuard.isCurrent(uploadCtx)) break
         const alt = file.name ? file.name.replace(/\.[^.]+$/, '') : '截图'
         editingImages.value = [...editingImages.value, { alt, url: uploaded.url }]
-        okCount++
+        imgOk++
       } catch {
         // interceptor shows toast
       }
     }
-    if (okCount > 0) {
-      ElMessage.success(okCount > 1 ? `已上传 ${okCount} 张截图` : '截图已上传')
+
+    for (const file of docFiles) {
+      if (!inlineUploadGuard.isCurrent(uploadCtx)) break
+      try {
+        const uploaded = await storageApi.uploadFile(file)
+        if (!inlineUploadGuard.isCurrent(uploadCtx)) break
+        editingAttachments.value = [
+          ...editingAttachments.value,
+          {
+            name: uploaded.name || file.name,
+            url: uploaded.url,
+            ext: uploaded.ext || extractFileExt(uploaded.name || file.name),
+            size: uploaded.size || file.size
+          }
+        ]
+        fileOk++
+      } catch {
+        // interceptor shows toast
+      }
+    }
+
+    if (inlineUploadGuard.isCurrent(uploadCtx)) {
+      if (imgOk > 0 && fileOk > 0) {
+        ElMessage.success(`已上传 ${imgOk} 张截图、${fileOk} 个附件`)
+      } else if (imgOk > 0) {
+        ElMessage.success(imgOk > 1 ? `已上传 ${imgOk} 张截图` : '截图已上传')
+      } else if (fileOk > 0) {
+        ElMessage.success(fileOk > 1 ? `已上传 ${fileOk} 个附件` : '附件已上传')
+      }
     }
   } finally {
-    inlineUploading.value = false
-    suppressInlineBlur.value = false
-    await nextTick()
-    const el = Array.isArray(editInputRef.value) ? editInputRef.value[0] : editInputRef.value
-    el?.focus()
+    const { stillCurrent, remaining } = inlineUploadGuard.endUpload(uploadCtx)
+    if (stillCurrent && remaining === 0) {
+      inlineUploading.value = false
+      suppressInlineBlur.value = false
+      await nextTick()
+      if (inlineUploadGuard.isCurrent(uploadCtx)) {
+        const el = Array.isArray(editInputRef.value) ? editInputRef.value[0] : editInputRef.value
+        el?.focus()
+      }
+    }
   }
 }
 
@@ -689,14 +807,24 @@ function handleInlinePaste(event: ClipboardEvent) {
   if (!items) return
   const files: File[] = []
   for (const item of Array.from(items)) {
-    if (item.kind === 'file' && item.type.startsWith('image/')) {
+    if (item.kind === 'file') {
       const f = item.getAsFile()
-      if (f) files.push(f)
+      if (f && (f.type.startsWith('image/') || isAllowedAttachmentFile(f.name))) {
+        files.push(f)
+      }
     }
   }
   if (files.length > 0) {
     event.preventDefault()
-    void uploadInlineFiles(files)
+    void uploadInlineMixedFiles(files)
+  }
+}
+
+function handleInlineDrop(event: DragEvent) {
+  inlineDragOver.value = false
+  const files = Array.from(event.dataTransfer?.files ?? [])
+  if (files.length > 0) {
+    void uploadInlineMixedFiles(files)
   }
 }
 
@@ -705,7 +833,7 @@ function handleInlineFileChange(event: Event) {
   const files = Array.from(input.files ?? [])
   input.value = ''
   if (files.length > 0) {
-    void uploadInlineFiles(files)
+    void uploadInlineMixedFiles(files)
   } else {
     suppressInlineBlur.value = false
   }
@@ -713,6 +841,10 @@ function handleInlineFileChange(event: Event) {
 
 function removeInlineImage(idx: number) {
   editingImages.value = editingImages.value.filter((_, i) => i !== idx)
+}
+
+function removeInlineAttachment(idx: number) {
+  editingAttachments.value = editingAttachments.value.filter((_, i) => i !== idx)
 }
 
 function onInlineEnter(
@@ -727,9 +859,13 @@ function onInlineEnter(
 
 async function commitTextEdit(item: WorkItemDTO, field: 'moduleName' | 'description' | 'remark') {
   if (!isEditing(item.id, field)) return
+  if (inlineUploading.value || inlineUploadGuard.isUploading()) {
+    ElMessage.warning('附件仍在上传中，请稍候完成后再保存')
+    return
+  }
   const nextVal =
     field === 'description' || field === 'remark'
-      ? composeTextWithImages(editingValue.value, editingImages.value)
+      ? composeRichContent(editingValue.value, editingImages.value, editingAttachments.value)
       : editingValue.value.trim()
   const prevVal = ((item[field] ?? '') as string).trim()
   cancelEdit()
@@ -791,19 +927,26 @@ async function patchField(item: WorkItemDTO, patch: Partial<CreateWorkItemPayloa
 
 // Inline quick-add draft row
 const savingDraft = ref(false)
+const draftToken = ref(1)
 const draftRowRef = ref<InstanceType<typeof WorkItemDraftRow> | null>(null)
+let nextDraftId = 1
 
-const draft = reactive<DraftModel>({
-  projectId: 0,
-  moduleName: '',
-  type: 'REQ',
-  description: '',
-  priority: 'P1',
-  ownerId: null,
-  sprintId: null,
-  status: 'NOT_STARTED',
-  remark: ''
-})
+function createEmptyDraft(overrides?: Partial<DraftModel>): DraftModel {
+  return {
+    _draftId: nextDraftId++,
+    projectId: overrides?.projectId ?? 0,
+    moduleName: overrides?.moduleName ?? '',
+    type: overrides?.type ?? 'REQ',
+    description: overrides?.description ?? '',
+    priority: overrides?.priority ?? 'P1',
+    ownerId: overrides?.ownerId ?? null,
+    sprintId: overrides?.sprintId ?? null,
+    status: overrides?.status ?? 'NOT_STARTED',
+    remark: overrides?.remark ?? ''
+  }
+}
+
+const draft = ref<DraftModel>(createEmptyDraft())
 
 async function openDraftRow(
   targetKey: string,
@@ -815,16 +958,20 @@ async function openDraftRow(
     ensureGroupsExpandedFor(preset.projectId, preset.moduleName)
   }
 
+  const fallbackProjectId = draft.value.projectId || workspace.projects[0]?.id || 0
   activeDraftTarget.value = targetKey
-  draft.projectId = preset?.projectId || draft.projectId || workspace.projects[0]?.id || 0
-  draft.moduleName = preset?.moduleName === '未分模块' ? '' : preset?.moduleName || ''
-  draft.type = 'REQ'
-  draft.description = ''
-  draft.priority = 'P1'
-  draft.ownerId = canManageAll.value ? null : (auth.user?.id ?? null)
-  draft.sprintId = props.defaultSprintId ?? null
-  draft.status = props.defaultSprintId ? 'NOT_STARTED' : 'UNSCHEDULED'
-  draft.remark = ''
+  draftToken.value += 1
+  draft.value = createEmptyDraft({
+    projectId: preset?.projectId || fallbackProjectId,
+    moduleName: preset?.moduleName === '未分模块' ? '' : preset?.moduleName || '',
+    type: 'REQ',
+    description: '',
+    priority: 'P1',
+    ownerId: canManageAll.value ? null : (auth.user?.id ?? null),
+    sprintId: props.defaultSprintId ?? null,
+    status: props.defaultSprintId ? 'NOT_STARTED' : 'UNSCHEDULED',
+    remark: ''
+  })
 
   if (targetKey === 'top' && gridScrollRef.value) {
     gridScrollRef.value.scrollTo({ top: 0, behavior: 'smooth' })
@@ -836,16 +983,25 @@ async function openDraftRow(
 }
 
 function closeDraftRow() {
+  draftToken.value += 1
   activeDraftTarget.value = null
+  // 分配全新草稿对象以彻底隔离上一条草稿可能仍在途的异步回调引用
+  draft.value = createEmptyDraft({ projectId: draft.value.projectId })
 }
 
 async function submitDraftRow(keepOpen: boolean) {
   if (savingDraft.value) return
-  if (!draft.projectId) {
+  const activeComp = Array.isArray(draftRowRef.value) ? draftRowRef.value[0] : draftRowRef.value
+  if (activeComp?.isUploading?.()) {
+    ElMessage.warning('附件仍在上传中，请稍候完成后再保存')
+    return
+  }
+  const currentDraft = draft.value
+  if (!currentDraft.projectId) {
     ElMessage.warning('请先选择项目')
     return
   }
-  if (!draft.description.trim()) {
+  if (!currentDraft.description.trim()) {
     ElMessage.warning('请输入需求详细描述')
     return
   }
@@ -853,15 +1009,15 @@ async function submitDraftRow(keepOpen: boolean) {
   savingDraft.value = true
   try {
     const created = await workItemApi.create({
-      projectId: draft.projectId,
-      moduleName: draft.moduleName.trim(),
-      type: draft.type,
-      description: draft.description.trim(),
-      priority: draft.priority,
-      ownerId: draft.ownerId,
-      sprintId: draft.sprintId,
-      status: draft.status,
-      remark: draft.remark.trim() || null
+      projectId: currentDraft.projectId,
+      moduleName: currentDraft.moduleName.trim(),
+      type: currentDraft.type,
+      description: currentDraft.description.trim(),
+      priority: currentDraft.priority,
+      ownerId: currentDraft.ownerId,
+      sprintId: currentDraft.sprintId,
+      status: currentDraft.status,
+      remark: currentDraft.remark.trim() || null
     })
 
     if (created.moduleName) {
@@ -872,8 +1028,16 @@ async function submitDraftRow(keepOpen: boolean) {
     emit('item-created', created)
 
     if (keepOpen) {
-      draft.description = ''
-      draft.remark = ''
+      draftToken.value += 1
+      draft.value = createEmptyDraft({
+        projectId: currentDraft.projectId,
+        moduleName: currentDraft.moduleName,
+        type: currentDraft.type,
+        priority: currentDraft.priority,
+        ownerId: currentDraft.ownerId,
+        sprintId: currentDraft.sprintId,
+        status: currentDraft.status
+      })
       ElMessage.success({ message: `已保存 ${created.code}，可继续录入下一条`, duration: 1800 })
       flashRow(created.id, false)
       await nextTick()
@@ -945,6 +1109,82 @@ async function handleBatchDelete() {
   }
 }
 
+async function handleReturnToFeedback(targets: WorkItemDTO[], totalSelectedCount?: number) {
+  if (!targets.length) return
+  const fromFeedbackCount = targets.filter((t) => t.createdFromFeedback).length
+  const standardLinkedCount = targets.length - fromFeedbackCount
+  const inProgressCount = targets.filter((t) =>
+    ['IN_PROGRESS', 'INTEGRATING', 'COMPLETED', 'PENDING_RELEASE'].includes(t.status)
+  ).length
+
+  const notes: string[] = []
+  if (targets.length === 1) {
+    const item = targets[0]
+    if (item.createdFromFeedback) {
+      notes.push(`确定将「${item.code}」退回客户反馈池吗？将移除本次排期生成的研发需求单，关联客户反馈自动回到「客户反馈 → 待排期」，不再停留在产品待办池。`)
+    } else {
+      notes.push(`「${item.code}」为产品标准需求（手动关联客户反馈）。确认解除关联并将客户反馈退回「待排期」吗？原研发需求将保留。`)
+    }
+  } else {
+    const parts: string[] = []
+    if (fromFeedbackCount > 0) parts.push(`移出并清理 ${fromFeedbackCount} 条客户反馈转入的研发单`)
+    if (standardLinkedCount > 0) parts.push(`解除 ${standardLinkedCount} 条产品标准需求的反馈关联（保留原需求）`)
+    notes.push(`确定将 ${targets.length} 条关联客户反馈的需求退回客户反馈池吗？将${parts.join('，并')}，关联客户反馈自动回到「待排期」。`)
+  }
+  if (inProgressCount > 0) {
+    notes.push(`注意：其中包含 ${inProgressCount} 条已开始开发或待上线的需求，请确认是否退回。`)
+  }
+  if (totalSelectedCount && totalSelectedCount > targets.length) {
+    notes.push(`其余 ${totalSelectedCount - targets.length} 条未关联客户反馈或已上线的勾选需求将保持不变。`)
+  }
+
+  try {
+    await ElMessageBox.confirm(notes.join('\n'), '退回客户反馈池', {
+      type: 'warning',
+      confirmButtonText: '确认退回',
+      cancelButtonText: '取消'
+    })
+  } catch {
+    return
+  }
+
+  batchLoading.value = true
+  try {
+    const ids = targets.map((t) => t.id)
+    const res = await workItemApi.returnToFeedback(ids)
+    const processedSet = new Set([...res.deletedWorkItemIds, ...res.unlinkedWorkItemIds])
+    selectedIds.value = selectedIds.value.filter((id) => !processedSet.has(id))
+
+    if (res.deletedWorkItemIds.length > 0 && res.unlinkedWorkItemIds.length === 0) {
+      ElMessage.success(
+        res.deletedWorkItemIds.length === 1
+          ? '已退回客户反馈池，关联客户反馈已回到「待排期」'
+          : `已将 ${res.deletedWorkItemIds.length} 条需求退回客户反馈池，关联客户反馈已回到「待排期」`
+      )
+    } else if (res.deletedWorkItemIds.length === 0 && res.unlinkedWorkItemIds.length > 0) {
+      ElMessage.success(
+        `已解除 ${res.unlinkedWorkItemIds.length} 条标准研发需求的客户反馈关联，关联反馈已回到「待排期」`
+      )
+    } else {
+      ElMessage.success(
+        `已退回 ${res.deletedWorkItemIds.length} 条反馈需求并解除 ${res.unlinkedWorkItemIds.length} 条标准需求关联`
+      )
+    }
+
+    if (res.deletedWorkItemIds.length > 0) {
+      emit('item-deleted', res.deletedWorkItemIds)
+    }
+    if (res.unlinkedWorkItemIds.length > 0) {
+      emit('refresh')
+    }
+    if (auth.can('feedback:view')) {
+      void feedbackStore.refreshSummary()
+    }
+  } finally {
+    batchLoading.value = false
+  }
+}
+
 const colSpanCount = computed(() => (props.showSprintColumn ? 12 : 11))
 
 function moduleSuggestionsFor(projectId: number) {
@@ -966,7 +1206,7 @@ defineExpose({
     <div v-else ref="gridScrollRef" class="grid-scroll" @scroll="closePicker">
       <table
         class="pm-grid-table"
-        :style="{ minWidth: showSprintColumn ? '1428px' : '1286px' }"
+        :style="{ minWidth: showSprintColumn ? '1454px' : '1312px' }"
       >
         <colgroup>
           <col style="width: 36px" />
@@ -980,7 +1220,7 @@ defineExpose({
           <col v-if="showSprintColumn" style="width: 142px" />
           <col style="width: 108px" />
           <col style="width: 150px" />
-          <col style="width: 66px" />
+          <col style="width: 92px" />
         </colgroup>
 
         <thead>
@@ -1019,7 +1259,7 @@ defineExpose({
             <th v-if="showSprintColumn">所属迭代</th>
             <th>完成状态</th>
             <th>备注</th>
-            <th class="text-center">操作</th>
+            <th>操作</th>
           </tr>
         </thead>
 
@@ -1103,8 +1343,10 @@ defineExpose({
             <!-- Inline Draft Row -->
             <WorkItemDraftRow
               v-else-if="row.kind === 'draft'"
+              :key="`draft-${draftToken}`"
               ref="draftRowRef"
               :draft="draft"
+              :draft-token="draftToken"
               :show-sprint-column="showSprintColumn"
               :saving="savingDraft"
               :col-span="colSpanCount"
@@ -1116,14 +1358,20 @@ defineExpose({
             <tr
               v-else
               :data-item-id="row.item.id"
+              :data-drag-select-id="canEditItem(row.item) ? row.item.id : undefined"
               class="pm-grid-row"
               :class="{
                 'is-selected': selectedSet.has(row.item.id),
                 'is-just-created': highlightedRowId === row.item.id,
                 'is-readonly-row': !canEditItem(row.item)
               }"
+              @mousedown="dragSelect.onRowBodyMouseDown(row.item.id, $event)"
             >
-              <td class="pm-grid-cell text-center">
+              <td
+                class="pm-grid-cell text-center"
+                :class="{ 'is-drag-select-cell': canEditItem(row.item) }"
+                @mousedown.stop="dragSelect.onRowMouseDown(row.item.id, $event)"
+              >
                 <input
                   type="checkbox"
                   class="pm-checkbox"
@@ -1132,9 +1380,10 @@ defineExpose({
                   :title="
                     !canEditItem(row.item)
                       ? '仅可勾选自己负责或创建的需求进行批量操作'
-                      : '勾选（支持按住 Shift 连续区间多选）'
+                      : '点击勾选，按住上下拖动可连选（也支持 Shift 区间多选）'
                   "
-                  @click.stop="toggleSelectRow(row.item, $event)"
+                  @click.stop.prevent
+                  @keydown.space.prevent="dragSelect.toggleSingle(row.item.id)"
                 />
               </td>
 
@@ -1249,21 +1498,54 @@ defineExpose({
                 <div
                   v-if="isEditing(row.item.id, 'description')"
                   class="inline-rich-editor"
+                  :class="{ 'is-drag-over': inlineDragOver }"
                   @click.stop
                   @dblclick.stop
+                  @dragover.prevent="inlineDragOver = true"
+                  @dragleave.self="inlineDragOver = false"
+                  @drop.prevent="handleInlineDrop"
                 >
                   <textarea
                     ref="editInputRef"
                     v-model="editingValue"
                     rows="3"
                     class="inline-textarea"
-                    placeholder="输入需求描述，支持 ⌘/Ctrl+V 粘贴截图..."
+                    placeholder="输入需求描述，支持 ⌘/Ctrl+V 粘贴截图或拖入 Word / PDF / MD 附件..."
                     @blur="handleInlineBlur(row.item, 'description')"
                     @paste="handleInlinePaste"
                     @keydown.meta.enter.prevent="commitTextEdit(row.item, 'description')"
                     @keydown.ctrl.enter.prevent="commitTextEdit(row.item, 'description')"
                     @keydown.esc.prevent="cancelEdit"
                   />
+                  <div v-if="editingAttachments.length > 0" class="inline-files-bar" @mousedown.prevent>
+                    <span
+                      v-for="(att, idx) in editingAttachments"
+                      :key="`${att.url}-${idx}`"
+                      class="inline-file-chip"
+                      :title="`点击预览：${att.name}`"
+                      @click="openAttachmentPreview(att)"
+                    >
+                      <span
+                        class="inline-file-badge font-mono-code"
+                        :style="{
+                          color: getAttachmentKindMeta(att.ext).color,
+                          backgroundColor: getAttachmentKindMeta(att.ext).bgColor,
+                          borderColor: getAttachmentKindMeta(att.ext).borderColor
+                        }"
+                      >
+                        {{ getAttachmentKindMeta(att.ext).badge }}
+                      </span>
+                      <span class="inline-file-name">{{ att.name }}</span>
+                      <button
+                        type="button"
+                        class="inline-file-del"
+                        title="移除附件"
+                        @click.stop="removeInlineAttachment(idx)"
+                      >
+                        <el-icon :size="9"><Close /></el-icon>
+                      </button>
+                    </span>
+                  </div>
                   <div class="inline-rich-bar" @mousedown.prevent>
                     <div class="inline-thumbs">
                       <div
@@ -1291,7 +1573,17 @@ defineExpose({
                       >
                         <el-icon v-if="inlineUploading" :size="12" class="is-loading"><Loading /></el-icon>
                         <el-icon v-else :size="12"><Picture /></el-icon>
-                        <span>{{ inlineUploading ? '上传中...' : '上传截图' }}</span>
+                        <span>{{ inlineUploading ? '上传中...' : '截图' }}</span>
+                      </button>
+                      <button
+                        type="button"
+                        class="inline-upload-btn"
+                        :disabled="inlineUploading"
+                        title="上传 Word / PDF / MD 等附件"
+                        @click="triggerInlineAttachmentUpload"
+                      >
+                        <el-icon :size="12"><Paperclip /></el-icon>
+                        <span>附件</span>
                       </button>
                       <button type="button" class="inline-cancel-btn" @click="cancelEdit">取消</button>
                       <button
@@ -1390,17 +1682,54 @@ defineExpose({
                 }"
                 @click="startEdit(row.item, 'remark')"
               >
-                <div v-if="isEditing(row.item.id, 'remark')" class="inline-rich-editor" @click.stop>
+                <div
+                  v-if="isEditing(row.item.id, 'remark')"
+                  class="inline-rich-editor"
+                  :class="{ 'is-drag-over': inlineDragOver }"
+                  @click.stop
+                  @dragover.prevent="inlineDragOver = true"
+                  @dragleave.self="inlineDragOver = false"
+                  @drop.prevent="handleInlineDrop"
+                >
                   <input
                     ref="editInputRef"
                     v-model="editingValue"
                     class="inline-input"
-                    placeholder="补充备注 / 粘贴截图..."
+                    placeholder="补充备注 / 粘贴截图 / 拖入附件..."
                     @blur="handleInlineBlur(row.item, 'remark')"
                     @paste="handleInlinePaste"
                     @keydown.enter="onInlineEnter($event, row.item, 'remark')"
                     @keydown.esc.prevent="cancelEdit"
                   />
+                  <div v-if="editingAttachments.length > 0" class="inline-files-bar" @mousedown.prevent>
+                    <span
+                      v-for="(att, idx) in editingAttachments"
+                      :key="`${att.url}-${idx}`"
+                      class="inline-file-chip"
+                      :title="`点击预览：${att.name}`"
+                      @click="openAttachmentPreview(att)"
+                    >
+                      <span
+                        class="inline-file-badge font-mono-code"
+                        :style="{
+                          color: getAttachmentKindMeta(att.ext).color,
+                          backgroundColor: getAttachmentKindMeta(att.ext).bgColor,
+                          borderColor: getAttachmentKindMeta(att.ext).borderColor
+                        }"
+                      >
+                        {{ getAttachmentKindMeta(att.ext).badge }}
+                      </span>
+                      <span class="inline-file-name">{{ att.name }}</span>
+                      <button
+                        type="button"
+                        class="inline-file-del"
+                        title="移除附件"
+                        @click.stop="removeInlineAttachment(idx)"
+                      >
+                        <el-icon :size="9"><Close /></el-icon>
+                      </button>
+                    </span>
+                  </div>
                   <div class="inline-rich-bar" @mousedown.prevent>
                     <div class="inline-thumbs">
                       <div
@@ -1430,6 +1759,16 @@ defineExpose({
                         <el-icon v-else :size="12"><Picture /></el-icon>
                         <span>{{ inlineUploading ? '上传中' : '截图' }}</span>
                       </button>
+                      <button
+                        type="button"
+                        class="inline-upload-btn"
+                        :disabled="inlineUploading"
+                        title="上传 Word / PDF / MD 等附件"
+                        @click="triggerInlineAttachmentUpload"
+                      >
+                        <el-icon :size="12"><Paperclip /></el-icon>
+                        <span>附件</span>
+                      </button>
                       <button type="button" class="inline-cancel-btn" @click="cancelEdit">取消</button>
                       <button
                         type="button"
@@ -1448,7 +1787,7 @@ defineExpose({
               </td>
 
               <!-- Actions -->
-              <td class="pm-grid-cell text-center">
+              <td class="pm-grid-cell">
                 <div class="row-actions">
                   <button
                     type="button"
@@ -1457,6 +1796,15 @@ defineExpose({
                     @click="emit('open-detail', row.item)"
                   >
                     <el-icon :size="14"><Document /></el-icon>
+                  </button>
+                  <button
+                    v-if="canReturnItemToFeedback(row.item)"
+                    type="button"
+                    class="icon-action is-return"
+                    title="退回客户反馈池"
+                    @click="handleReturnToFeedback([row.item])"
+                  >
+                    <el-icon :size="14"><RefreshLeft /></el-icon>
                   </button>
                   <button
                     v-if="!readonly && canDeleteItem(row.item)"
@@ -1491,11 +1839,19 @@ defineExpose({
       </table>
     </div>
 
-    <!-- Shared hidden file input for inline screenshot upload -->
+    <!-- Shared hidden file inputs for inline screenshot & attachment upload -->
     <input
       ref="inlineFileInputRef"
       type="file"
-      accept="image/png,image/jpeg,image/webp,image/gif,image/bmp"
+      :accept="IMAGE_ACCEPT_ATTR"
+      multiple
+      class="hidden"
+      @change="handleInlineFileChange"
+    />
+    <input
+      ref="inlineAttachmentInputRef"
+      type="file"
+      :accept="ATTACHMENT_ACCEPT_ATTR"
       multiple
       class="hidden"
       @change="handleInlineFileChange"
@@ -1581,17 +1937,54 @@ defineExpose({
           </template>
         </el-dropdown>
 
-        <el-dropdown @command="(sid: number | null) => applyBatchUpdate({ sprintId: sid }, '已批量更新排期')">
+        <el-dropdown
+          @command="(cmd: number | null | '__return_feedback__') =>
+            cmd === '__return_feedback__'
+              ? handleReturnToFeedback(selectedReturnableFeedbackItems, selectedIds.length)
+              : applyBatchUpdate({ sprintId: cmd }, '已批量更新排期')"
+        >
           <el-button size="small" type="primary" plain :loading="batchLoading">排入迭代</el-button>
           <template #dropdown>
             <el-dropdown-menu class="max-h-72 overflow-y-auto">
-              <el-dropdown-item :command="null">退回产品待办</el-dropdown-item>
+              <el-dropdown-item
+                v-if="selectedReturnableFeedbackItems.length > 0"
+                command="__return_feedback__"
+              >
+                <span class="text-blue-600 font-medium">
+                  退回客户反馈池{{
+                    selectedReturnableFeedbackItems.length < selectedIds.length
+                      ? `（${selectedReturnableFeedbackItems.length} 条）`
+                      : ''
+                  }}
+                </span>
+              </el-dropdown-item>
+              <el-dropdown-item
+                :command="null"
+                :divided="selectedReturnableFeedbackItems.length > 0"
+              >
+                退回产品待办
+              </el-dropdown-item>
               <el-dropdown-item v-for="s in assignableSprints" :key="s.id" :command="s.id">
                 {{ s.name }}
               </el-dropdown-item>
             </el-dropdown-menu>
           </template>
         </el-dropdown>
+
+        <el-button
+          v-if="selectedReturnableFeedbackItems.length > 0"
+          size="small"
+          type="warning"
+          plain
+          :loading="batchLoading"
+          @click="handleReturnToFeedback(selectedReturnableFeedbackItems, selectedIds.length)"
+        >
+          退回客户反馈池{{
+            selectedReturnableFeedbackItems.length < selectedIds.length
+              ? ` (${selectedReturnableFeedbackItems.length})`
+              : ''
+          }}
+        </el-button>
 
         <el-button
           size="small"
@@ -1638,6 +2031,11 @@ defineExpose({
   height: 15px;
   accent-color: var(--brand-primary);
   cursor: pointer;
+}
+
+.is-drag-select-cell {
+  cursor: pointer;
+  user-select: none;
 }
 
 .pm-checkbox:disabled {
@@ -1912,6 +2310,11 @@ defineExpose({
   color: var(--text-primary);
 }
 
+.icon-action.is-return:hover {
+  background: #eff6ff;
+  color: #2563eb;
+}
+
 .icon-action.is-danger:hover {
   background: #fee2e2;
   color: #dc2626;
@@ -2070,6 +2473,18 @@ defineExpose({
 .batch-bar :deep(.el-button--primary.is-plain:hover:not(:disabled)) {
   background: oklch(0.44 0.17 258);
   border-color: oklch(0.56 0.19 258);
+  color: #ffffff;
+}
+
+.batch-bar :deep(.el-button--warning.is-plain) {
+  background: oklch(0.32 0.08 70);
+  border-color: oklch(0.52 0.13 70);
+  color: #fde68a;
+}
+
+.batch-bar :deep(.el-button--warning.is-plain:hover:not(:disabled)) {
+  background: oklch(0.48 0.14 68);
+  border-color: oklch(0.62 0.16 68);
   color: #ffffff;
 }
 
@@ -2408,5 +2823,74 @@ defineExpose({
 }
 .fb-origin-badge:hover {
   background: #dbeafe;
+}
+
+.inline-rich-editor.is-drag-over {
+  box-shadow: 0 0 0 2px var(--brand-primary);
+  border-radius: 6px;
+}
+
+.inline-files-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-top: 5px;
+}
+
+.inline-file-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  max-width: 170px;
+  height: 22px;
+  padding: 0 3px;
+  border-radius: 5px;
+  border: 1px solid var(--border-subtle);
+  background: #ffffff;
+  font-size: 11px;
+  color: var(--text-primary);
+  cursor: pointer;
+}
+
+.inline-file-chip:hover {
+  border-color: var(--brand-primary);
+}
+
+.inline-file-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 15px;
+  min-width: 18px;
+  padding: 0 3px;
+  border-radius: 3px;
+  border: 1px solid;
+  font-size: 9px;
+  font-weight: 700;
+  flex-shrink: 0;
+}
+
+.inline-file-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.inline-file-del {
+  width: 15px;
+  height: 15px;
+  border: none;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--text-muted);
+  display: inline-grid;
+  place-items: center;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.inline-file-del:hover {
+  background: #fee2e2;
+  color: #dc2626;
 }
 </style>

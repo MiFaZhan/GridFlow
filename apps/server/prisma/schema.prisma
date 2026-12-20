@@ -67,6 +67,7 @@ model User {
   apiTokens        ApiToken[]
   loginLogs        LoginLog[]
   operationLogs    OperationLog[]
+  serverSshCredentials UserServerSshCredential[]
 
   ownedFeedbackBoards   CustomerFeedbackBoard[] @relation("FeedbackBoardOwner")
   createdFeedbackItems  CustomerFeedbackItem[]  @relation("FeedbackItemCreator")
@@ -74,6 +75,13 @@ model User {
   createdCustomerReleases CustomerRelease[]     @relation("CustomerReleaseCreator")
   feedbackLogs          CustomerFeedbackLog[]
   userRoles             UserRoleBinding[]
+  createdHelpSites      HelpSite[]              @relation("HelpSiteCreator")
+  createdHelpReleases   HelpRelease[]           @relation("HelpReleaseCreator")
+  createdHelpDocs       HelpDoc[]               @relation("HelpDocCreator")
+  updatedHelpDocs       HelpDoc[]               @relation("HelpDocUpdater")
+  createdAppReleaseApps AppReleaseApplication[] @relation("AppReleaseAppCreator")
+  createdAppReleasePackages   AppReleasePackage[] @relation("AppReleasePackageCreator")
+  publishedAppReleasePackages AppReleasePackage[] @relation("AppReleasePackagePublisher")
 
   @@map("users")
 }
@@ -209,9 +217,12 @@ model Project {
   assetServices     AssetService[]
   assetMiniPrograms AssetMiniProgram[]
   assetDomains      AssetDomain[]
+  assetDomainLinks  AssetDomainProject[]
   workItems         WorkItem[]
   defaultFeedbackBoards   CustomerFeedbackBoard[]   @relation("FeedbackBoardDefaultProject")
   defaultFeedbackSections CustomerFeedbackSection[] @relation("FeedbackSectionDefaultProject")
+  helpSites               HelpSite[]
+  appReleaseApps          AppReleaseApplication[]
 
   @@map("projects")
 }
@@ -400,8 +411,9 @@ model AssetDomain {
   createdAt        DateTime              @default(now()) @map("created_at")
   updatedAt        DateTime              @updatedAt @map("updated_at")
 
-  cloudAccount AssetCloudAccount? @relation(fields: [cloudAccountId], references: [id], onDelete: SetNull)
-  project      Project?           @relation(fields: [projectId], references: [id], onDelete: SetNull)
+  cloudAccount   AssetCloudAccount?   @relation(fields: [cloudAccountId], references: [id], onDelete: SetNull)
+  project        Project?             @relation(fields: [projectId], references: [id], onDelete: SetNull)
+  domainProjects AssetDomainProject[]
 
   @@unique([cloudAccountId, domainName])
   @@index([domainName])
@@ -411,11 +423,25 @@ model AssetDomain {
   @@map("asset_domains")
 }
 
+model AssetDomainProject {
+  domainId  Int      @map("domain_id")
+  projectId Int      @map("project_id")
+  createdAt DateTime @default(now()) @map("created_at")
+
+  domain  AssetDomain @relation(fields: [domainId], references: [id], onDelete: Cascade)
+  project Project     @relation(fields: [projectId], references: [id], onDelete: Cascade)
+
+  @@id([domainId, projectId])
+  @@index([projectId])
+  @@map("asset_domain_projects")
+}
+
 model AssetServer {
   id                     Int               @id @default(autoincrement())
   name                   String            @db.VarChar(100)
   provider               String            @db.VarChar(32)
   ip                     String            @unique @db.VarChar(64)
+  internalIp             String?           @map("internal_ip") @db.VarChar(64)
   env                    AssetEnv          @default(PROD)
   purpose                String            @default("") @db.VarChar(255)
   status                 AssetServerStatus @default(ACTIVE)
@@ -438,6 +464,7 @@ model AssetServer {
   project      Project?           @relation(fields: [projectId], references: [id], onDelete: SetNull)
   cloudAccount AssetCloudAccount? @relation(fields: [cloudAccountId], references: [id], onDelete: SetNull)
   services     AssetService[]
+  userSshCredentials UserServerSshCredential[]
 
   @@index([env])
   @@index([status])
@@ -445,6 +472,25 @@ model AssetServer {
   @@index([projectId])
   @@index([cloudAccountId])
   @@map("asset_servers")
+}
+
+model UserServerSshCredential {
+  id                   Int       @id @default(autoincrement())
+  userId               Int       @map("user_id")
+  serverId             Int       @map("server_id")
+  sshAccount           String    @map("ssh_account") @db.VarChar(64)
+  sshPasswordEncrypted String    @map("ssh_password_encrypted") @db.Text
+  sshPasswordMask      String    @map("ssh_password_mask") @db.VarChar(64)
+  lastVerifiedAt       DateTime? @map("last_verified_at")
+  createdAt            DateTime  @default(now()) @map("created_at")
+  updatedAt            DateTime  @updatedAt @map("updated_at")
+
+  user   User        @relation(fields: [userId], references: [id], onDelete: Cascade)
+  server AssetServer @relation(fields: [serverId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, serverId])
+  @@index([serverId])
+  @@map("user_server_ssh_credentials")
 }
 
 model AssetService {
@@ -600,6 +646,7 @@ model CustomerFeedbackBoard {
   sections       CustomerFeedbackSection[]
   items          CustomerFeedbackItem[]
   releases       CustomerRelease[]
+  helpSites      HelpSite[]
 
   @@index([defaultProjectId])
   @@index([ownerId])
@@ -720,4 +767,311 @@ model CustomerFeedbackLog {
 
   @@index([feedbackId, createdAt])
   @@map("customer_feedback_logs")
+}
+
+// ============================================================
+// 帮助中心（客户站点 / 发布日志 / 文档栏目 / 帮助文档 / 导出任务）
+// ============================================================
+
+enum HelpSiteStatus {
+  ACTIVE
+  DISABLED
+}
+
+enum HelpDocStatus {
+  DRAFT
+  PUBLISHED
+  ARCHIVED
+}
+
+enum HelpReleaseType {
+  FEATURE
+  MAJOR
+  MINOR
+  PATCH
+}
+
+enum HelpReleaseStatus {
+  DRAFT
+  PUBLISHED
+  ARCHIVED
+}
+
+enum HelpCategoryStatus {
+  ACTIVE
+  DISABLED
+}
+
+model HelpSite {
+  id                    Int            @id @default(autoincrement())
+  name                  String         @db.VarChar(120)
+  productLine           String         @map("product_line") @db.VarChar(80)
+  customerName          String         @map("customer_name") @db.VarChar(120)
+  slug                  String         @unique @db.VarChar(120)
+  shareToken            String         @unique @map("share_token") @db.VarChar(40)
+  description           String         @db.Text
+  isGeneral             Boolean        @default(false) @map("is_general")
+  status                HelpSiteStatus @default(ACTIVE)
+  linkedProjectId       Int?           @map("linked_project_id")
+  linkedFeedbackBoardId Int?           @map("linked_feedback_board_id")
+  createdById           Int?           @map("created_by_id")
+  createdAt             DateTime       @default(now()) @map("created_at")
+  updatedAt             DateTime       @updatedAt @map("updated_at")
+
+  linkedProject       Project?               @relation(fields: [linkedProjectId], references: [id], onDelete: SetNull)
+  linkedFeedbackBoard CustomerFeedbackBoard? @relation(fields: [linkedFeedbackBoardId], references: [id], onDelete: SetNull)
+  createdBy           User?                  @relation("HelpSiteCreator", fields: [createdById], references: [id], onDelete: SetNull)
+  releases            HelpRelease[]
+  categories          HelpDocCategory[]
+  docs                HelpDoc[]
+  exportJobs          HelpExportJob[]
+
+  @@index([productLine])
+  @@index([status])
+  @@index([linkedProjectId])
+  @@index([linkedFeedbackBoardId])
+  @@map("help_sites")
+}
+
+model HelpRelease {
+  id             Int               @id @default(autoincrement())
+  siteId         Int               @map("site_id")
+  version        String            @db.VarChar(80)
+  title          String            @db.VarChar(200)
+  releaseType    HelpReleaseType   @default(FEATURE) @map("release_type")
+  releaseDate    DateTime          @map("release_date") @db.Date
+  status         HelpReleaseStatus @default(DRAFT)
+  summary        String            @db.Text
+  highlightsJson String            @map("highlights_json") @db.Text
+  createdById    Int?              @map("created_by_id")
+  createdAt      DateTime          @default(now()) @map("created_at")
+  updatedAt      DateTime          @updatedAt @map("updated_at")
+
+  site      HelpSite @relation(fields: [siteId], references: [id], onDelete: Cascade)
+  createdBy User?    @relation("HelpReleaseCreator", fields: [createdById], references: [id], onDelete: SetNull)
+
+  @@index([siteId, releaseDate])
+  @@index([status])
+  @@map("help_releases")
+}
+
+model HelpDocCategory {
+  id            Int                @id @default(autoincrement())
+  siteId        Int?               @map("site_id")
+  parentId      Int?               @map("parent_id")
+  name          String             @db.VarChar(120)
+  slug          String             @db.VarChar(120)
+  sortOrder     Int                @default(0) @map("sort_order")
+  status        HelpCategoryStatus @default(ACTIVE)
+  isDefaultOpen Boolean            @default(true) @map("is_default_open")
+  createdAt     DateTime           @default(now()) @map("created_at")
+  updatedAt     DateTime           @updatedAt @map("updated_at")
+
+  site     HelpSite?         @relation(fields: [siteId], references: [id], onDelete: Cascade)
+  parent   HelpDocCategory?  @relation("HelpCategoryHierarchy", fields: [parentId], references: [id], onDelete: Cascade)
+  children HelpDocCategory[] @relation("HelpCategoryHierarchy")
+  docs     HelpDoc[]
+
+  @@index([siteId])
+  @@index([parentId])
+  @@index([sortOrder])
+  @@map("help_doc_categories")
+}
+
+model HelpDoc {
+  id           Int           @id @default(autoincrement())
+  siteId       Int?          @map("site_id")
+  categoryId   Int           @map("category_id")
+  title        String        @db.VarChar(200)
+  slug         String        @db.VarChar(160)
+  summary      String        @db.Text
+  content      String        @db.MediumText
+  status       HelpDocStatus @default(DRAFT)
+  sortOrder    Int           @default(0) @map("sort_order")
+  isPinned     Boolean       @default(false) @map("is_pinned")
+  internalNote String        @default("") @map("internal_note") @db.VarChar(500)
+  createdById  Int?          @map("created_by_id")
+  updatedById  Int?          @map("updated_by_id")
+  createdAt    DateTime      @default(now()) @map("created_at")
+  updatedAt    DateTime      @updatedAt @map("updated_at")
+
+  site      HelpSite?       @relation(fields: [siteId], references: [id], onDelete: Cascade)
+  category  HelpDocCategory @relation(fields: [categoryId], references: [id], onDelete: Cascade)
+  createdBy User?           @relation("HelpDocCreator", fields: [createdById], references: [id], onDelete: SetNull)
+  updatedBy User?           @relation("HelpDocUpdater", fields: [updatedById], references: [id], onDelete: SetNull)
+
+  @@index([siteId, slug])
+  @@index([categoryId])
+  @@index([status])
+  @@index([isPinned, sortOrder])
+  @@map("help_docs")
+}
+
+model HelpExportJob {
+  id           String    @id @db.VarChar(32)
+  siteId       Int       @map("site_id")
+  accessToken  String    @map("access_token") @db.VarChar(40)
+  owner        String    @db.VarChar(32)
+  format       String    @db.VarChar(8)
+  status       String    @default("queued") @db.VarChar(12)
+  progress     Int       @default(0)
+  attempts     Int       @default(0)
+  filename     String?   @db.VarChar(255)
+  errorMessage String?   @map("error_message") @db.Text
+  createdAt    DateTime  @default(now()) @map("created_at")
+  finishedAt   DateTime? @map("finished_at")
+
+  site HelpSite @relation(fields: [siteId], references: [id], onDelete: Cascade)
+
+  @@index([status, createdAt])
+  @@index([siteId, accessToken, owner, createdAt])
+  @@map("help_export_jobs")
+}
+
+model DemoPortalProduct {
+  id              Int      @id @default(autoincrement())
+  code            String   @unique @db.VarChar(32)
+  theme           String   @default("light") @db.VarChar(16)
+  indexLabel      String   @default("") @map("index_label") @db.VarChar(64)
+  audience        String   @default("") @db.VarChar(128)
+  productName     String   @map("product_name") @db.VarChar(100)
+  thesis          String   @default("") @db.VarChar(255)
+  valuePointsJson String   @map("value_points_json") @db.Text
+  pcUrl           String   @map("pc_url") @db.VarChar(512)
+  pcEntryUrl      String   @map("pc_entry_url") @db.VarChar(512)
+  subLinksJson    String   @map("sub_links_json") @db.Text
+  tenantName      String   @default("") @map("tenant_name") @db.VarChar(64)
+  demoUsername    String   @default("") @map("demo_username") @db.VarChar(64)
+  demoPasswordEnc String   @default("") @map("demo_password_enc") @db.VarChar(512)
+  miniappName     String   @default("") @map("miniapp_name") @db.VarChar(100)
+  miniappDesc     String   @default("") @map("miniapp_desc") @db.VarChar(255)
+  miniappQrUrl    String   @default("") @map("miniapp_qr_url") @db.VarChar(512)
+  sortOrder       Int      @default(0) @map("sort_order")
+  isEnabled       Boolean  @default(true) @map("is_enabled")
+  createdAt       DateTime @default(now()) @map("created_at")
+  updatedAt       DateTime @updatedAt @map("updated_at")
+
+  @@index([isEnabled, sortOrder])
+  @@map("demo_portal_products")
+}
+
+model DemoPortalHealthLog {
+  id          Int      @id @default(autoincrement())
+  productCode String   @map("product_code") @db.VarChar(32)
+  targetUrl   String   @map("target_url") @db.VarChar(512)
+  httpStatus  Int      @default(0) @map("http_status")
+  latencyMs   Int      @default(0) @map("latency_ms")
+  isHealthy   Boolean  @default(true) @map("is_healthy")
+  errorMsg    String   @default("") @map("error_msg") @db.VarChar(255)
+  checkedAt   DateTime @default(now()) @map("checked_at")
+
+  @@index([productCode, checkedAt])
+  @@index([checkedAt])
+  @@map("demo_portal_health_logs")
+}
+
+model DemoPortalAuditLog {
+  id        Int      @id @default(autoincrement())
+  action    String   @db.VarChar(32)
+  clientIp  String   @default("") @map("client_ip") @db.VarChar(64)
+  userAgent String   @default("") @map("user_agent") @db.VarChar(255)
+  detail    String   @default("") @db.VarChar(255)
+  createdAt DateTime @default(now()) @map("created_at")
+
+  @@index([action, createdAt])
+  @@index([createdAt])
+  @@map("demo_portal_audit_logs")
+}
+
+// ============================================================
+// 应用版本与热更新（App Release / OTA）
+// ============================================================
+
+enum AppReleaseAppStatus {
+  ACTIVE
+  DISABLED
+}
+
+enum AppReleasePlatform {
+  ALL
+  ANDROID
+  IOS
+  HARMONY
+}
+
+enum AppReleasePackageType {
+  WGT
+  APK
+  IPA
+  HAP
+  STORE
+}
+
+enum AppReleasePackageStatus {
+  DRAFT
+  PUBLISHED
+  DISABLED
+  ROLLED_BACK
+  ARCHIVED
+}
+
+model AppReleaseApplication {
+  id          Int                 @id @default(autoincrement())
+  appKey      String              @unique @map("app_key") @db.VarChar(64)
+  uniAppId    String?             @unique @map("uni_app_id") @db.VarChar(64)
+  packageName String?             @map("package_name") @db.VarChar(128)
+  name        String              @db.VarChar(100)
+  description String              @default("") @db.VarChar(500)
+  projectId   Int?                @map("project_id")
+  status      AppReleaseAppStatus @default(ACTIVE)
+  remark      String?             @db.Text
+  createdById Int?                @map("created_by_id")
+  createdAt   DateTime            @default(now()) @map("created_at")
+  updatedAt   DateTime            @updatedAt @map("updated_at")
+
+  project   Project?            @relation(fields: [projectId], references: [id], onDelete: SetNull)
+  createdBy User?               @relation("AppReleaseAppCreator", fields: [createdById], references: [id], onDelete: SetNull)
+  packages  AppReleasePackage[]
+
+  @@index([status])
+  @@index([projectId])
+  @@map("app_release_applications")
+}
+
+model AppReleasePackage {
+  id                   Int                     @id @default(autoincrement())
+  appId                Int                     @map("app_id")
+  platform             AppReleasePlatform      @default(ALL)
+  packageType          AppReleasePackageType   @default(WGT) @map("package_type")
+  channel              String                  @default("prod") @db.VarChar(32)
+  versionName          String                  @map("version_name") @db.VarChar(64)
+  versionCode          Int                     @map("version_code")
+  minNativeVersionCode Int?                    @map("min_native_version_code")
+  downloadUrl          String                  @map("download_url") @db.VarChar(1024)
+  fileKey              String?                 @map("file_key") @db.VarChar(512)
+  fileName             String?                 @map("file_name") @db.VarChar(255)
+  fileSize             Int                     @default(0) @map("file_size")
+  checksumSha256       String?                 @map("checksum_sha256") @db.VarChar(64)
+  checksumMd5          String?                 @map("checksum_md5") @db.VarChar(32)
+  forceUpdate          Boolean                 @default(false) @map("force_update")
+  silentUpdate         Boolean                 @default(false) @map("silent_update")
+  rolloutPercent       Int                     @default(100) @map("rollout_percent")
+  whitelistDevicesJson String                  @default("[]") @map("whitelist_devices_json") @db.Text
+  releaseNotes         String                  @default("") @map("release_notes") @db.Text
+  status               AppReleasePackageStatus @default(DRAFT)
+  downloadCount        Int                     @default(0) @map("download_count")
+  publishedAt          DateTime?               @map("published_at")
+  publishedById        Int?                    @map("published_by_id")
+  createdById          Int?                    @map("created_by_id")
+  createdAt            DateTime                @default(now()) @map("created_at")
+  updatedAt            DateTime                @updatedAt @map("updated_at")
+
+  app         AppReleaseApplication @relation(fields: [appId], references: [id], onDelete: Cascade)
+  publishedBy User?                 @relation("AppReleasePackagePublisher", fields: [publishedById], references: [id], onDelete: SetNull)
+  createdBy   User?                 @relation("AppReleasePackageCreator", fields: [createdById], references: [id], onDelete: SetNull)
+
+  @@unique([appId, platform, packageType, channel, versionCode])
+  @@index([appId, status, platform, channel])
+  @@index([appId, versionCode])
+  @@map("app_release_packages")
 }

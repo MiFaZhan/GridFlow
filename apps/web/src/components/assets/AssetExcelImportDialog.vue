@@ -10,6 +10,7 @@ import {
 import { assetApi } from '@/api'
 import { useAssetsStore } from '@/stores/assets'
 import { fields } from './fields'
+import AppDrawer from '@/components/common/AppDrawer.vue'
 
 const emit = defineEmits<{ close: [] }>()
 
@@ -56,11 +57,11 @@ async function commit() {
 </script>
 
 <template>
-  <el-dialog
+  <AppDrawer
     :model-value="true"
     title="导入研发中心信息管理台账"
-    width="min(940px, 95vw)"
-    align-center
+    size="lg"
+    mode="form"
     :close-on-click-modal="!busy"
     :close-on-press-escape="!busy"
     :show-close="!busy"
@@ -131,7 +132,7 @@ async function commit() {
               <strong class="font-mono-code">{{ preview.stats[k].duplicates }}</strong> 条（密码与密钥已脱敏预览）
             </div>
 
-            <el-table :data="preview.rows[k]" size="small" border max-height="290">
+            <el-table :data="preview.rows[k]" size="small" border max-height="400">
               <el-table-column label="状态" width="76" align="center">
                 <template #default="{ row }">
                   <span
@@ -225,7 +226,7 @@ async function commit() {
         <el-button v-if="step === 2" type="primary" @click="emit('close')">完成</el-button>
       </div>
     </template>
-  </el-dialog>
+  </AppDrawer>
 </template>
 
 <style scoped>

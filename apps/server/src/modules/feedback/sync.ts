@@ -85,10 +85,18 @@ export async function syncFeedbackStatusById(
   }
 
   const linkedStates = feedback.workItemLinks.map((l) => l.workItem)
-  const nextStatus = deriveFeedbackStatusFromWorkItems(
+  let nextStatus = deriveFeedbackStatusFromWorkItems(
     linkedStates,
     feedback.board.autoReleaseOnWorkItemsDone
   )
+  // 当最后一条关联研发需求被删除或解绑后，若仍停留在研发推进态，自动回退为「已确认」避免卡死
+  if (
+    nextStatus === null &&
+    linkedStates.length === 0 &&
+    (feedback.status === 'SCHEDULED' || feedback.status === 'IN_PROGRESS' || feedback.status === 'COMPLETED')
+  ) {
+    nextStatus = 'CONFIRMED'
+  }
   if (!nextStatus || nextStatus === feedback.status) return false
 
   await tx.customerFeedbackItem.update({
@@ -123,15 +131,30 @@ export async function syncFeedbackStatusesByWorkItems(
   operatorId: number | null,
   operatorLabel: string
 ): Promise<number> {
-  if (workItemIds.length === 0) return 0
+  const ids = await feedbackIdsForWorkItems(tx, workItemIds)
+  return syncFeedbackByIds(tx, ids, operatorId, operatorLabel)
+}
+
+export async function feedbackIdsForWorkItems(tx: DbClient, workItemIds: number[]) {
+  if (workItemIds.length === 0) return []
   const links = await tx.feedbackWorkItemLink.findMany({
     where: { workItemId: { in: workItemIds } },
     select: { feedbackId: true },
     distinct: ['feedbackId']
   })
+  return links.map(link => link.feedbackId).sort((a, b) => a - b)
+}
+
+export async function syncFeedbackByIds(
+  tx: DbClient,
+  feedbackIds: number[],
+  operatorId: number | null,
+  operatorLabel: string,
+  reason?: string
+) {
   let updatedCount = 0
-  for (const link of links) {
-    const changed = await syncFeedbackStatusById(tx, link.feedbackId, operatorId, operatorLabel)
+  for (const id of feedbackIds) {
+    const changed = await syncFeedbackStatusById(tx, id, operatorId, operatorLabel, reason)
     if (changed) updatedCount++
   }
   return updatedCount

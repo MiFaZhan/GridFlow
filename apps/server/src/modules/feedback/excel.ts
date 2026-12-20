@@ -5,7 +5,7 @@ import {
   getFeedbackPriorityMeta,
   getFeedbackStatusMeta,
   getFeedbackTypeMeta,
-  parseEmbeddedImages,
+  parseRichContent,
   type FeedbackImportPreviewItemDTO,
   type FeedbackImportPreviewReleaseDTO,
   type FeedbackImportPreviewResponse,
@@ -843,17 +843,30 @@ const FEEDBACK_STATUS_ARGB: Record<FeedbackStatus, string> = {
   REJECTED: 'FFE2E8F0'
 }
 
-function formatRichCell(raw: string | null | undefined): string {
-  const { text, images } = parseEmbeddedImages(raw)
-  if (images.length === 0) return text
-  const links = images.map((img, idx) => `[截图${idx + 1}] ${img.url}`).join('\n')
-  return text ? `${text}\n${links}` : links
+function resolveExportMediaUrl(url: string, publicOrigin?: string): string {
+  if (!url) return ''
+  if (/^https?:\/\//i.test(url) || !publicOrigin) return url
+  return `${publicOrigin.replace(/\/+$/, '')}${url.startsWith('/') ? url : `/${url}`}`
+}
+
+function formatRichCell(raw: string | null | undefined, publicOrigin?: string): string {
+  const { text, images, attachments } = parseRichContent(raw)
+  const lines: string[] = []
+  if (text) lines.push(text)
+  images.forEach((img, idx) => {
+    lines.push(`[截图${idx + 1}] ${resolveExportMediaUrl(img.url, publicOrigin)}`)
+  })
+  attachments.forEach((att) => {
+    lines.push(`[附件: ${att.name}] ${resolveExportMediaUrl(att.url, publicOrigin)}`)
+  })
+  return lines.join('\n')
 }
 
 export async function buildFeedbackExcelExportBuffer(params: {
   boardName: string
   boardCode: string
   includeInternal: boolean
+  publicOrigin?: string
   items: Array<{
     seqNo: number
     sectionName: string | null
@@ -923,18 +936,18 @@ export async function buildFeedbackExcelExportBuffer(params: {
       section: item.sectionName || '',
       module: item.moduleName || '',
       reporter: item.reporterName || '',
-      content: formatRichCell(item.content),
+      content: formatRichCell(item.content, params.publicOrigin),
       reportedAt: item.reportedAt,
       type: getFeedbackTypeMeta(item.type).label,
       priority: getFeedbackPriorityMeta(item.priority).shortLabel,
       status: getFeedbackStatusMeta(item.status).label,
       plannedReleaseHint: item.plannedReleaseHint || '',
       releaseVersion: item.releaseVersion || '',
-      customerReply: formatRichCell(item.customerReply),
+      customerReply: formatRichCell(item.customerReply, params.publicOrigin),
       ...(params.includeInternal
         ? {
             linkedSummary: item.linkedSummary || '',
-            internalNote: formatRichCell(item.internalNote)
+            internalNote: formatRichCell(item.internalNote, params.publicOrigin)
           }
         : {})
     })

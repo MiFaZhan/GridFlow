@@ -31,6 +31,7 @@ import { copyText as writeClipboardText } from '@/utils/clipboard'
 import { useAuthStore } from '@/stores/auth'
 import YunxiaoBindDialog from '@/components/yunxiao/YunxiaoBindDialog.vue'
 import YunxiaoUnboundState from '@/components/yunxiao/YunxiaoUnboundState.vue'
+import AppDrawer from '@/components/common/AppDrawer.vue'
 
 interface GroupTreeNode {
   group: YunxiaoCodeGroupDTO
@@ -852,7 +853,7 @@ onBeforeUnmount(() => {
                   <th>代码库</th>
                   <th>克隆地址</th>
                   <th>最近活跃</th>
-                  <th style="text-align: right">操作</th>
+                  <th>操作</th>
                 </tr>
               </thead>
               <tbody>
@@ -1020,7 +1021,7 @@ onBeforeUnmount(() => {
                         <span class="font-mono-code text-xs text-slate-600">{{ formatTime(row.lastActivityAt) }}</span>
                       </td>
 
-                      <td class="pm-grid-cell" style="text-align: right">
+                      <td class="pm-grid-cell">
                         <div class="asset-action-group">
                           <el-button link size="small" type="primary" :icon="View" @click="openRepoDetail(row)">
                             分支 / 提交 / MR
@@ -1185,20 +1186,22 @@ onBeforeUnmount(() => {
               </template>
             </el-table-column>
 
-            <el-table-column label="操作" width="200" align="right">
+            <el-table-column label="操作" width="200">
               <template #default="{ row }">
-                <el-button link type="primary" :icon="View" @click="openRepoDetail(row)">
-                  分支 / 提交 / MR
-                </el-button>
-                <a
-                  :href="row.webUrl"
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  class="el-button el-button--primary is-link"
-                  style="text-decoration: none"
-                >
-                  云效
-                </a>
+                <div class="asset-action-group">
+                  <el-button link size="small" type="primary" :icon="View" @click="openRepoDetail(row)">
+                    分支 / 提交 / MR
+                  </el-button>
+                  <a
+                    :href="row.webUrl"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    class="el-button el-button--primary el-button--small is-link"
+                    style="text-decoration: none"
+                  >
+                    云效
+                  </a>
+                </div>
               </template>
             </el-table-column>
           </el-table>
@@ -1218,10 +1221,9 @@ onBeforeUnmount(() => {
     </div>
 
     <!-- Repo Detail Drawer -->
-    <el-drawer
+    <AppDrawer
       v-model="drawerVisible"
-      size="min(760px, 94vw)"
-      destroy-on-close
+      size="lg"
       :title="activeRepo?.name || '代码库详情'"
     >
       <template v-if="activeRepo">
@@ -1378,21 +1380,23 @@ onBeforeUnmount(() => {
                   <span v-else class="text-xs text-slate-400">-</span>
                 </template>
               </el-table-column>
-              <el-table-column label="操作" width="146" align="right">
+              <el-table-column label="操作" width="146">
                 <template #default="{ row }">
-                  <el-button link type="primary" size="small" @click="jumpToBranchCommits(row.name)">
-                    查看提交
-                  </el-button>
-                  <a
-                    v-if="row.webUrl"
-                    :href="row.webUrl"
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    class="el-button el-button--small el-button--primary is-link ml-1"
-                    style="text-decoration: none"
-                  >
-                    云效
-                  </a>
+                  <div class="asset-action-group">
+                    <el-button link type="primary" size="small" @click="jumpToBranchCommits(row.name)">
+                      查看提交
+                    </el-button>
+                    <a
+                      v-if="row.webUrl"
+                      :href="row.webUrl"
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      class="el-button el-button--small el-button--primary is-link"
+                      style="text-decoration: none"
+                    >
+                      云效
+                    </a>
+                  </div>
                 </template>
               </el-table-column>
             </el-table>
@@ -1513,25 +1517,27 @@ onBeforeUnmount(() => {
                   <span class="font-mono-code text-xs text-slate-500">{{ formatTime(row.updatedAt || row.createdAt) }}</span>
                 </template>
               </el-table-column>
-              <el-table-column label="操作" width="76" align="right">
+              <el-table-column label="操作" width="76">
                 <template #default="{ row }">
-                  <a
-                    v-if="row.webUrl"
-                    :href="row.webUrl"
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    class="el-button el-button--small el-button--primary is-link"
-                    style="text-decoration: none"
-                  >
-                    评审
-                  </a>
+                  <div class="asset-action-group">
+                    <a
+                      v-if="row.webUrl"
+                      :href="row.webUrl"
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      class="el-button el-button--small el-button--primary is-link"
+                      style="text-decoration: none"
+                    >
+                      评审
+                    </a>
+                  </div>
                 </template>
               </el-table-column>
             </el-table>
           </el-tab-pane>
         </el-tabs>
       </template>
-    </el-drawer>
+    </AppDrawer>
 
     <YunxiaoBindDialog
       v-model="bindDialogVisible"

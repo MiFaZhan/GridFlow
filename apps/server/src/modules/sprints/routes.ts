@@ -11,7 +11,9 @@ import {
   type SprintSummaryDTO
 } from '@proj-manager/shared'
 import { WORK_ITEM_READ_PERMISSIONS } from '@proj-manager/shared'
-import { prisma } from '../../lib/prisma.js'
+import { prisma as defaultPrisma } from '../../lib/prisma.js'
+import { removeSprint } from './remove.js'
+import { carryOver, carryOverSchema } from './carry-over.js'
 import { formatDateOnly, formatWorkItem, WORK_ITEM_INCLUDE } from '../../lib/formatters.js'
 
 const VALID_SPRINT_STATUSES = new Set<SprintStatus>(['PLANNED', 'ACTIVE', 'CLOSED'])
@@ -65,21 +67,6 @@ const updateSprintSchema = z.object({
   goal: z.string().trim().max(500).nullable().optional()
 })
 
-const carryOverSchema = z.object({
-  workItemIds: z.array(z.number().int()).default([]),
-  targetSprintId: z.number().int().optional(),
-  newSprint: z
-    .object({
-      name: z.string().trim().min(1).max(100),
-      startDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
-      endDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
-      goal: z.string().trim().max(500).optional()
-    })
-    .optional(),
-  activateTarget: z.boolean().default(true),
-  closeSource: z.boolean().default(true)
-})
-
 function suggestNextSprint(source: { name: string; endDate: Date }) {
   const nextStart = dayjs(source.endDate).add(1, 'day')
   const nextEnd = nextStart.add(13, 'day')
@@ -107,7 +94,7 @@ function suggestNextSprint(source: { name: string; endDate: Date }) {
   }
 }
 
-export async function sprintRoutes(app: FastifyInstance) {
+export async function sprintRoutes(app: FastifyInstance, prisma = defaultPrisma) {
   app.get('/api/sprints', { preHandler: [app.authenticate] }, async (request) => {
     const q = request.query as {
       keyword?: string
@@ -434,69 +421,20 @@ export async function sprintRoutes(app: FastifyInstance) {
     }
     const workItemAction: SprintDeleteWorkItemAction = parsedAction.data
 
-    const sprint = await prisma.sprint.findUnique({ where: { id } })
-    if (!sprint) {
-      return reply.code(404).send({ message: '迭代不存在' })
-    }
-
-    const items = await prisma.workItem.findMany({
-      where: { sprintId: id },
-      select: { id: true, status: true }
-    })
-
-    if (items.length > 0 && workItemAction === 'block') {
-      return reply.code(400).send({
-        message: `该迭代下仍有 ${items.length} 条需求，请先将需求退回待办、结转或选择连同需求一并删除`
-      })
-    }
-
-    await prisma.$transaction(async (tx) => {
-      if (items.length > 0 && workItemAction === 'unschedule') {
-        const notStartedIds = items.filter((i) => i.status === 'NOT_STARTED').map((i) => i.id)
-        const otherIds = items.filter((i) => i.status !== 'NOT_STARTED').map((i) => i.id)
-
-        if (notStartedIds.length > 0) {
-          await tx.workItem.updateMany({
-            where: { id: { in: notStartedIds } },
-            data: { sprintId: null, status: 'UNSCHEDULED' }
-          })
-        }
-        if (otherIds.length > 0) {
-          await tx.workItem.updateMany({
-            where: { id: { in: otherIds } },
-            data: { sprintId: null }
-          })
-        }
-
-        await tx.workItemLog.createMany({
-          data: items.map((item) => ({
-            workItemId: item.id,
-            operatorId: request.user.id,
-            action: 'SCHEDULE',
-            fieldName: '所属迭代',
-            oldValue: sprint.name,
-            newValue: '未排期（迭代已删除）'
-          }))
-        })
-      } else if (items.length > 0 && workItemAction === 'delete_items') {
-        await tx.workItem.deleteMany({
-          where: { sprintId: id }
-        })
-      }
-
-      await tx.sprint.delete({ where: { id } })
-    })
+    const { sprint, itemCount } = await prisma.$transaction(tx =>
+      removeSprint(tx, id, workItemAction, request.user)
+    )
 
     const message =
-      items.length === 0
+      itemCount === 0
         ? `迭代「${sprint.name}」已删除`
         : workItemAction === 'delete_items'
-          ? `迭代「${sprint.name}」及旗下 ${items.length} 条需求已删除`
-          : `迭代「${sprint.name}」已删除，${items.length} 条需求已退回产品待办`
+          ? `迭代「${sprint.name}」及旗下 ${itemCount} 条需求已删除`
+          : `迭代「${sprint.name}」已删除，${itemCount} 条需求已退回产品待办`
 
     return {
       message,
-      affectedWorkItems: items.length,
+      affectedWorkItems: itemCount,
       workItemAction
     }
   })
@@ -561,104 +499,7 @@ export async function sprintRoutes(app: FastifyInstance) {
         return reply.code(400).send({ message: parsed.error.issues[0]?.message || '参数有误' })
       }
 
-      const sourceSprint = await prisma.sprint.findUnique({ where: { id: sourceSprintId } })
-      if (!sourceSprint) return reply.code(404).send({ message: '来源迭代不存在' })
-
-      const { workItemIds, targetSprintId, newSprint, activateTarget, closeSource } = parsed.data
-      if (workItemIds.length > 0 && !targetSprintId && !newSprint) {
-        return reply.code(400).send({ message: '请选择目标迭代或新建下一迭代' })
-      }
-      if (targetSprintId && targetSprintId === sourceSprintId) {
-        return reply.code(400).send({ message: '目标迭代不能与当前迭代相同' })
-      }
-
-      const result = await prisma.$transaction(async (tx) => {
-        let destSprint = targetSprintId
-          ? await tx.sprint.findUnique({ where: { id: targetSprintId } })
-          : null
-
-        if (!destSprint && newSprint) {
-          const dup = await tx.sprint.findUnique({ where: { name: newSprint.name } })
-          if (dup) {
-            throw new Error(`目标迭代「${newSprint.name}」已存在，请直接选择它或更换名称`)
-          }
-          destSprint = await tx.sprint.create({
-            data: {
-              name: newSprint.name,
-              startDate: new Date(newSprint.startDate),
-              endDate: new Date(newSprint.endDate),
-              goal: newSprint.goal || null,
-              status: activateTarget ? 'ACTIVE' : 'PLANNED'
-            }
-          })
-        } else if (destSprint && activateTarget && destSprint.status !== 'ACTIVE') {
-          destSprint = await tx.sprint.update({
-            where: { id: destSprint.id },
-            data: { status: 'ACTIVE', closedAt: null }
-          })
-        }
-
-        let movedCount = 0
-        if (destSprint && workItemIds.length > 0) {
-          const items = await tx.workItem.findMany({
-            where: { id: { in: workItemIds }, sprintId: sourceSprintId }
-          })
-
-          for (const item of items) {
-            await tx.sprintCarryOverRecord.create({
-              data: {
-                workItemId: item.id,
-                fromSprintId: sourceSprintId,
-                toSprintId: destSprint.id,
-                statusAtCarry: item.status,
-                operatorId: request.user.id
-              }
-            })
-
-            await tx.workItem.update({
-              where: { id: item.id },
-              data: {
-                sprintId: destSprint.id,
-                carryOverCount: { increment: 1 }
-              }
-            })
-
-            await tx.workItemLog.create({
-              data: {
-                workItemId: item.id,
-                operatorId: request.user.id,
-                action: 'CARRY_OVER',
-                fieldName: 'sprint',
-                oldValue: sourceSprint.name,
-                newValue: destSprint.name
-              }
-            })
-            movedCount++
-          }
-        }
-
-        if (closeSource) {
-          await tx.sprint.update({
-            where: { id: sourceSprintId },
-            data: { status: 'CLOSED', closedAt: new Date() }
-          })
-        }
-
-        return {
-          movedCount,
-          targetSprint: destSprint
-            ? {
-                id: destSprint.id,
-                name: destSprint.name,
-                startDate: formatDateOnly(destSprint.startDate),
-                endDate: formatDateOnly(destSprint.endDate),
-                status: destSprint.status
-              }
-            : null
-        }
-      })
-
-      return result
+      return prisma.$transaction(tx => carryOver(tx, sourceSprintId, parsed.data, request.user.id))
     }
   )
 

@@ -20,8 +20,13 @@ export const serviceInclude = {
   server: { select: { id: true, name: true, ip: true, purpose: true } }
 } as const
 export const cloudInclude = { _count: { select: { servers: true, domains: true } } } as const
+export const domainProjectsInclude = {
+  select: { project },
+  orderBy: [{ project: { sortOrder: 'asc' } }, { projectId: 'asc' }] as Prisma.AssetDomainProjectOrderByWithRelationInput[]
+}
 export const domainInclude = {
   project,
+  domainProjects: domainProjectsInclude,
   cloudAccount: {
     select: {
       id: true,
@@ -31,7 +36,7 @@ export const domainInclude = {
       apiDnsReadOnly: true
     }
   }
-} as const
+} satisfies Prisma.AssetDomainInclude
 export const iso = (date: Date | null) => date?.toISOString().slice(0, 10) ?? null
 function days(date: Date | null) {
   return date ? dayjs(iso(date)).diff(dayjs().startOf('day'), 'day') : null
@@ -73,7 +78,15 @@ export function domainDTO(
   row: Prisma.AssetDomainGetPayload<{ include: typeof domainInclude }>,
   multiDomainSet: Set<string> = new Set()
 ): AssetDomainDTO {
-  const { dnsServersJson, ...rest } = row
+  const { dnsServersJson, domainProjects, ...rest } = row
+  const projects =
+    domainProjects.length > 0
+      ? domainProjects.map((dp) => dp.project)
+      : row.project
+        ? [row.project]
+        : []
+  const projectIds = projects.map((p) => p.id)
+  const primaryProject = projects[0] ?? null
   const effectiveReadOnly = Boolean(row.isReadOnly || row.cloudAccount?.apiDnsReadOnly)
   const canManageRecords = Boolean(
     row.cloudAccountId &&
@@ -83,6 +96,10 @@ export function domainDTO(
   )
   return {
     ...rest,
+    projectId: primaryProject?.id ?? null,
+    project: primaryProject,
+    projectIds,
+    projects,
     dnsServers: parseDnsServers(dnsServersJson),
     registerAt: iso(row.registerAt),
     expireAt: iso(row.expireAt),

@@ -2,7 +2,7 @@
 import { computed, onBeforeUnmount, ref, shallowRef, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { Check, Connection, CopyDocument, Edit, Monitor, Plus, TopRight } from '@element-plus/icons-vue'
+import { Check, Connection, CopyDocument, Document, Edit, Monitor, Plus, TopRight } from '@element-plus/icons-vue'
 import type {
   AssetEnv,
   AssetPanelType,
@@ -20,6 +20,8 @@ import AssetList from '@/components/assets/AssetList.vue'
 import CopyValue from '@/components/assets/CopyValue.vue'
 import ExpiryBadge from '@/components/assets/ExpiryBadge.vue'
 import SecretCell from '@/components/assets/SecretCell.vue'
+import ServerLogDrawer from '@/components/assets/ServerLogDrawer.vue'
+import AppDrawer from '@/components/common/AppDrawer.vue'
 import { ENV_META, PANEL_META, SERVER_STATUS_META, getProviderMeta } from '@/components/assets/ui'
 
 const router = useRouter()
@@ -29,6 +31,8 @@ const { projectColor } = useProjectColor()
 
 const drawerVisible = ref(false)
 const activeServer = ref<AssetServerDTO | null>(null)
+const logDrawerVisible = ref(false)
+const logServer = ref<AssetServerDTO | null>(null)
 const detail = ref<Awaited<ReturnType<typeof assetApi.detail>>>()
 const loadingDetail = ref(false)
 const editingService = shallowRef<Record<string, unknown> | null>(null)
@@ -94,6 +98,11 @@ function openEditServer(s: AssetServerDTO) {
   editingServer.value = { ...(s as unknown as Record<string, unknown>) }
 }
 
+function openServerLogs(s: AssetServerDTO) {
+  logServer.value = s
+  logDrawerVisible.value = true
+}
+
 watch(
   () => assets.revision,
   async () => {
@@ -148,9 +157,8 @@ function jumpToServicesLedger(hostIp: string) {
   >
     <template #table="{ rows, edit, remove, canEdit, hasActiveFilters, resetFilters }">
       <table
-        class="pm-grid-table pm-table-sticky-left"
-        :class="{ 'pm-table-sticky-right': canEdit }"
-        :style="{ minWidth: canEdit ? '1050px' : '952px' }"
+        class="pm-grid-table pm-table-sticky-left pm-table-sticky-right"
+        :style="{ minWidth: canEdit ? '1090px' : '1020px' }"
       >
         <colgroup>
           <col style="width: 180px" />
@@ -159,7 +167,7 @@ function jumpToServicesLedger(hostIp: string) {
           <col style="width: 192px" />
           <col style="width: 176px" />
           <col style="width: 82px" />
-          <col v-if="canEdit" style="width: 98px" />
+          <col :style="{ width: canEdit ? '138px' : '74px' }" />
         </colgroup>
 
         <thead>
@@ -170,13 +178,13 @@ function jumpToServicesLedger(hostIp: string) {
             <th>SSH 凭据</th>
             <th>运维面板</th>
             <th style="text-align: center">部署服务</th>
-            <th v-if="canEdit" style="text-align: right">操作</th>
+            <th>操作</th>
           </tr>
         </thead>
 
         <tbody>
           <tr v-if="rows.length === 0">
-            <td :colspan="canEdit ? 7 : 6" class="asset-empty-td">
+            <td colspan="7" class="asset-empty-td">
               <div class="text-sm font-medium text-slate-600">
                 {{ hasActiveFilters ? '当前筛选条件下没有匹配的服务器' : '暂无服务器记录' }}
               </div>
@@ -240,6 +248,12 @@ function jumpToServicesLedger(hostIp: string) {
             <td class="pm-grid-cell">
               <div class="asset-cell-stack">
                 <CopyValue :value="row.ip" />
+                <div v-if="row.internalIp" class="asset-cell-row">
+                  <span class="text-[10px] px-1 py-0.5 rounded bg-emerald-50 text-emerald-700 border border-emerald-200">
+                    内网
+                  </span>
+                  <CopyValue :value="row.internalIp" subtle />
+                </div>
                 <div class="asset-cell-row">
                   <span
                     class="pm-pill compact-pill"
@@ -364,10 +378,19 @@ function jumpToServicesLedger(hostIp: string) {
             </td>
 
             <!-- Actions -->
-            <td v-if="canEdit" class="pm-grid-cell" style="text-align: right">
+            <td class="pm-grid-cell">
               <div class="asset-action-group">
-                <el-button link type="primary" size="small" @click="edit(row)">编辑</el-button>
-                <el-button link type="danger" size="small" @click="remove(row)">删除</el-button>
+                <el-button
+                  v-if="auth.can('asset:server:logs') && row.status !== 'DEPRECATED'"
+                  link
+                  type="primary"
+                  size="small"
+                  @click="openServerLogs(row)"
+                >
+                  日志
+                </el-button>
+                <el-button v-if="canEdit" link type="primary" size="small" @click="edit(row)">编辑</el-button>
+                <el-button v-if="canEdit" link type="danger" size="small" @click="remove(row)">删除</el-button>
               </div>
             </td>
           </tr>
@@ -377,9 +400,10 @@ function jumpToServicesLedger(hostIp: string) {
   </AssetList>
 
   <!-- Server Detail Drawer -->
-  <el-drawer
+  <AppDrawer
     v-model="drawerVisible"
-    size="min(840px, 95vw)"
+    size="lg"
+    :destroy-on-close="false"
     @closed="handleDrawerClosed"
   >
     <template #header>
@@ -417,6 +441,16 @@ function jumpToServicesLedger(hostIp: string) {
           </div>
         </div>
         <div class="drawer-head-actions">
+          <el-button
+            v-if="auth.can('asset:server:logs') && displayServer.status !== 'DEPRECATED'"
+            size="small"
+            type="success"
+            plain
+            :icon="Document"
+            @click="openServerLogs(displayServer)"
+          >
+            查看日志
+          </el-button>
           <el-button
             size="small"
             plain
@@ -577,7 +611,7 @@ function jumpToServicesLedger(hostIp: string) {
                 <th>环境</th>
                 <th>服务端口</th>
                 <th>Redis 库</th>
-                <th style="text-align: right">操作</th>
+                <th>操作</th>
               </tr>
             </thead>
             <tbody>
@@ -628,7 +662,7 @@ function jumpToServicesLedger(hostIp: string) {
                   </span>
                   <span v-else class="text-xs text-slate-400">—</span>
                 </td>
-                <td class="pm-grid-cell" style="text-align: right">
+                <td class="pm-grid-cell">
                   <div class="asset-action-group">
                     <el-button
                       v-if="auth.can('asset:service:manage')"
@@ -656,7 +690,7 @@ function jumpToServicesLedger(hostIp: string) {
         </div>
       </div>
     </div>
-  </el-drawer>
+  </AppDrawer>
 
   <AssetEditDialog
     v-if="editingService"
@@ -670,6 +704,7 @@ function jumpToServicesLedger(hostIp: string) {
     :initial="editingServer"
     @close="editingServer = null"
   />
+  <ServerLogDrawer v-model="logDrawerVisible" :server="logServer" />
 </template>
 
 <style scoped>
